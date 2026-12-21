@@ -11,6 +11,7 @@
   <title>سایه‌های سرا</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2306070a'/%3E%3Ccircle cx='24' cy='28' r='4' fill='%23ff5a2a'/%3E%3Ccircle cx='40' cy='28' r='4' fill='%23ff5a2a'/%3E%3Cpath d='M18 52c6-14 22-14 28 0z' fill='%23e9dfc8'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="fonts.css">
+  <!-- Critical fallback styles: the boot screen still looks right even if style.css is slow to arrive -->
   <style>
     html,body{margin:0;height:100%;background:#040507;color:#ece6da;font-family:Tahoma,'Segoe UI',sans-serif;}
     #app{position:fixed;inset:0;overflow:hidden;background:#040507;}
@@ -30,6 +31,7 @@
   <div id="fear" class="fx"></div>
   <div id="flash" class="fx"></div>
 
+  <!-- ===================== HUD ===================== -->
   <div id="hud" class="hidden">
     <button id="btn-pause" class="ico-btn" aria-label="توقف">&#10074;&#10074;</button>
 
@@ -63,6 +65,7 @@
     </div>
   </div>
 
+  <!-- ===================== TOUCH CONTROLS ===================== -->
   <div id="touch" class="hidden">
     <div id="stick-zone">
       <div id="stick-base" class="hidden"><div id="stick-knob"></div></div>
@@ -73,6 +76,7 @@
     <button id="btn-crouch" class="tbtn t-crouch" aria-label="خم شدن">خم شدن</button>
   </div>
 
+  <!-- ===================== BOOT ===================== -->
   <section id="screen-boot" class="screen">
     <div class="boot-inner">
       <h1 class="logo">سایه‌های سرا</h1>
@@ -85,19 +89,23 @@
     </div>
   </section>
 
+  <!-- ===================== MENU ===================== -->
   <section id="screen-menu" class="screen hidden">
     <div class="menu-inner">
       <h1 class="logo">سایه‌های سرا</h1>
       <p class="tagline">نیمه‌شب. درِ عمارت پدربزرگ. چیزی در تاریکی منتظر است.</p>
       <div class="menu-buttons">
         <button id="btn-start" class="btn primary">شروع بازی</button>
+        <button id="btn-levels" class="btn">مراحل</button>
         <button id="btn-howto" class="btn">راهنمای بازی</button>
         <button id="btn-settings-menu" class="btn">تنظیمات</button>
+        <button id="btn-portrait" class="btn">عمودی</button>
       </div>
       <p class="foot-note">ساخته‌شده با Three.js • برای گوشی و رایانه</p>
     </div>
   </section>
 
+  <!-- ===================== SETTINGS ===================== -->
   <section id="screen-settings" class="screen hidden">
     <div class="panel">
       <h2>تنظیمات</h2>
@@ -122,10 +130,19 @@
         <label class="check"><input id="set-vib" type="checkbox" checked><span>لرزش گوشی</span></label>
         <label class="check"><input id="set-invert" type="checkbox"><span>معکوس کردن محور عمودی</span></label>
       </div>
+      <div class="set-row">
+        <span class="set-lbl">سختی بازی</span>
+        <div id="difficulty-seg" class="seg">
+          <button data-d="easy" class="seg-btn">آسان</button>
+          <button data-d="medium" class="seg-btn">متوسط</button>
+          <button data-d="hard" class="seg-btn">سخت</button>
+        </div>
+      </div>
       <button id="btn-settings-back" class="btn">بازگشت</button>
     </div>
   </section>
 
+  <!-- ===================== HOW TO ===================== -->
   <section id="screen-howto" class="screen hidden">
     <div class="panel">
       <h2>راهنمای بازی</h2>
@@ -157,6 +174,7 @@
     </div>
   </section>
 
+  <!-- ===================== PAUSE ===================== -->
   <section id="screen-pause" class="screen hidden">
     <div class="panel">
       <h2>بازی متوقف شد</h2>
@@ -170,6 +188,7 @@
     </div>
   </section>
 
+  <!-- ===================== DEATH ===================== -->
   <section id="screen-death" class="screen hidden">
     <div class="panel danger">
       <h2 class="death-title">سایه تو را گرفت</h2>
@@ -182,6 +201,14 @@
     </div>
   </section>
 
+  <!-- ===================== ENDING ===================== -->
+  <section id="screen-levels" class="screen hidden">
+    <div class="panel">
+      <h2>مراحل</h2>
+      <div id="levels-list" class="levels-list"></div>
+      <button id="btn-levels-back" class="btn">بازگشت</button>
+    </div>
+  </section>
   <section id="screen-ending" class="screen hidden">
     <div class="panel good">
       <h2 class="win-title">فرار کردی!</h2>
@@ -189,6 +216,7 @@
       <p id="ending-stats" class="stats"></p>
       <div class="menu-buttons">
         <button id="btn-again" class="btn primary">بازی دوباره</button>
+        <button id="btn-levels-end" class="btn">مراحل</button>
         <button id="btn-menu-e" class="btn">منوی اصلی</button>
       </div>
     </div>
@@ -197,6 +225,8 @@
   <section id="screen-fade" class="screen hidden"></section>
 </div>
 <script>
+// Watchdog: if the game file fails to load or crashes on a phone, show a clear message and a retry button
+// instead of a blank screen. Runs before the main bundle.
 (function () {
   var errEl = document.getElementById('boot-err'), btn = document.getElementById('btn-retry'), loadEl = document.getElementById('load-text');
   function show(msg) {
