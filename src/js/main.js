@@ -638,6 +638,7 @@ function frame(now) {
   else if (state === 'menu' || state === 'boot') {
     if (!world) return; // still booting
     if (now - menuRenderAt < 32) return; // menu backdrop at ~30 fps to save battery
+    state === 'boot' ? (state = 'boot') : state; // noop
     menuRenderAt = now; stepMenu(dt);
   }
   if (state === 'paused' || state === 'dead' || state === 'won') {
