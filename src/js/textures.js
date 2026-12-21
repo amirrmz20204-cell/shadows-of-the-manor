@@ -1,6 +1,7 @@
-// Texture library: CC0 photo textures from Poly Haven (fetched at build time by curl)
+// Texture library: original artwork textures embedded as base64 data URIs,
 // with hand-written procedural fallbacks so the game always works, even offline / from file://.
 import * as THREE from 'three';
+import { TEXDATA } from '../tex/texdata.js';
 
 const S = 512;
 
@@ -48,6 +49,9 @@ function blotches(g, w, h, n, r, col, aMax, rad) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Procedural painters
+// ---------------------------------------------------------------------------
 const PAINTERS = {
   wood(g, w, h) {
     const r = rng(11);
@@ -111,7 +115,7 @@ const PAINTERS = {
     };
     for (let j = 0; j < 6; j++) for (let i = 0; i < 8; i++) motif(i * 64 + (j % 2 ? 32 : 0) + 16, j * 94 + 40, 1);
     blotches(g, w, h, 26, r, '18,12,4', 0.34, 100);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 4; i++) { // peeled patches showing plaster
       const x = r() * w, y = r() * h, ww = 30 + r() * 70, hh = 40 + r() * 90;
       g.fillStyle = 'rgba(110,102,88,.8)'; g.beginPath(); g.moveTo(x, y);
       g.lineTo(x + ww, y + r() * 14); g.lineTo(x + ww - r() * 18, y + hh); g.lineTo(x + r() * 14, y + hh - r() * 12); g.closePath(); g.fill();
@@ -143,7 +147,7 @@ const PAINTERS = {
       const gr = g.createLinearGradient(x, y, x + d, y + d);
       if (light) { gr.addColorStop(0, '#8e887c'); gr.addColorStop(1, '#6f6a60'); } else { gr.addColorStop(0, '#2c3033'); gr.addColorStop(1, '#1c1f22'); }
       g.fillStyle = gr; g.fillRect(x, y, d, d);
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0; k < 5; k++) { // veins
         g.strokeStyle = light ? 'rgba(50,46,40,.3)' : 'rgba(160,165,170,.16)'; g.lineWidth = 1 + r();
         g.beginPath(); let vx = x + r() * d, vy = y; g.moveTo(vx, vy);
         for (let q = 0; q < 5; q++) { vx += (r() - 0.5) * 30; vy += d / 5; g.lineTo(vx, vy); }
@@ -228,6 +232,7 @@ const PAINTERS = {
   },
 };
 
+// Creepy oil portraits for the walls (procedural, 4 variants).
 export function makePaintingTexture(seed = 1) {
   const W = 256, H = 320;
   return toTexture(makeCanvas(W, H, (g) => {
@@ -236,23 +241,29 @@ export function makePaintingTexture(seed = 1) {
     const bgs = [['#241d14', '#0c0906'], ['#1a2020', '#070909'], ['#2a1a18', '#0d0605'], ['#1e1a26', '#08060c']][seed % 4];
     bg.addColorStop(0, bgs[0]); bg.addColorStop(1, bgs[1]);
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    // shoulders and dress
     g.fillStyle = ['#141210', '#1b1512', '#2a1418', '#12141c'][seed % 4];
     g.beginPath(); g.ellipse(W / 2, H * 0.98, W * 0.42, H * 0.36, 0, 0, Math.PI * 2); g.fill();
+    // neck + face
     const cx = W / 2 + (r() - 0.5) * 10, cy = H * 0.38;
     g.fillStyle = '#8d7861'; g.fillRect(cx - 16, cy + 44, 32, 46);
     const fg = g.createRadialGradient(cx - 12, cy - 16, 6, cx, cy, 62);
     fg.addColorStop(0, '#c3ad90'); fg.addColorStop(0.7, '#8a7359'); fg.addColorStop(1, '#3a2c20');
     g.fillStyle = fg; g.beginPath(); g.ellipse(cx, cy, 46, 58, 0, 0, Math.PI * 2); g.fill();
+    // hair
     g.fillStyle = '#0b0807'; g.beginPath(); g.ellipse(cx, cy - 30, 54, 40, 0, Math.PI, Math.PI * 2); g.fill();
     g.fillRect(cx - 54, cy - 32, 16, 78); g.fillRect(cx + 38, cy - 32, 16, 78);
+    // hollow eyes (one variant has pale glowing eyes)
     const eyeGlow = seed % 3 === 0;
     for (const sx of [-19, 19]) {
       g.fillStyle = '#0a0706'; g.beginPath(); g.ellipse(cx + sx, cy - 6, 11, 8, 0, 0, Math.PI * 2); g.fill();
       if (eyeGlow) { g.fillStyle = 'rgba(255,236,200,.9)'; g.beginPath(); g.arc(cx + sx + 1, cy - 6, 3, 0, 7); g.fill(); }
       else { g.fillStyle = 'rgba(190,170,140,.35)'; g.beginPath(); g.arc(cx + sx, cy - 6, 2.2, 0, 7); g.fill(); }
     }
+    // nose + mouth
     g.strokeStyle = 'rgba(30,20,14,.55)'; g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy - 2); g.lineTo(cx - 4, cy + 18); g.lineTo(cx + 4, cy + 20); g.stroke();
     g.strokeStyle = 'rgba(24,10,8,.8)'; g.lineWidth = 4; g.beginPath(); g.moveTo(cx - 16, cy + 34); g.quadraticCurveTo(cx, cy + (seed % 2 ? 42 : 28), cx + 16, cy + 34); g.stroke();
+    // craquelure + grime
     for (let i = 0; i < 26; i++) {
       g.strokeStyle = `rgba(0,0,0,${0.12 + r() * 0.2})`; g.lineWidth = 1;
       g.beginPath(); let x = r() * W, y = r() * H; g.moveTo(x, y);
@@ -265,6 +276,9 @@ export function makePaintingTexture(seed = 1) {
   }), { repeat: false });
 }
 
+// ---------------------------------------------------------------------------
+// Light helpers (cookie for the flashlight, volumetric shaft, soft glow)
+// ---------------------------------------------------------------------------
 function radialCanvas(size, stops) {
   return makeCanvas(size, size, (g) => {
     const gr = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
@@ -273,6 +287,7 @@ function radialCanvas(size, stops) {
   });
 }
 
+/** Round flashlight cookie: a soft white pool with a bright hot spot and no hard edges. */
 export function makeFlashlightCookie() {
   const S2 = 256;
   const c = radialCanvas(S2, [
@@ -280,6 +295,7 @@ export function makeFlashlightCookie() {
     [0.4, 'rgba(255,240,214,0.7)'], [0.56, 'rgba(255,235,205,0.34)'], [0.72, 'rgba(255,232,200,0.12)'],
     [0.88, 'rgba(255,230,200,0.03)'], [1, 'rgba(255,230,200,0)'],
   ]);
+  // faint lens dust and a reflector ring so the pool of light looks like a real torch
   const g = c.getContext('2d'), r = rng(303);
   g.globalCompositeOperation = 'destination-out';
   for (let i = 0; i < 26; i++) {
@@ -294,6 +310,7 @@ export function makeFlashlightCookie() {
   return t;
 }
 
+/** Soft radial sprite used for lens halos, window haze and glowing bulbs. */
 export function makeGlowTexture() {
   const c = radialCanvas(128, [
     [0, 'rgba(255,255,255,0.95)'], [0.22, 'rgba(255,255,255,0.5)'], [0.5, 'rgba(255,255,255,0.16)'], [0.8, 'rgba(255,255,255,0.03)'], [1, 'rgba(255,255,255,0)'],
@@ -303,12 +320,13 @@ export function makeGlowTexture() {
   return t;
 }
 
+/** Alpha gradient for the volumetric light shaft: bright at the torch, fades out, soft silhouette. */
 export function makeBeamTexture() {
   const W = 64, H = 256;
   const c = makeCanvas(W, H, (g) => {
     const img = g.createImageData(W, H), d = img.data;
     for (let y = 0; y < H; y++) {
-      const v = y / (H - 1);
+      const v = y / (H - 1);                 // 0 = top (cone apex, at the torch)
       const along = Math.pow(1 - v, 2.1) * (1 - Math.pow(v, 6) * 0.25) + 0.06 * Math.pow(1 - v, 0.6);
       for (let x = 0; x < W; x++) {
         const u = x / (W - 1);
@@ -325,11 +343,15 @@ export function makeBeamTexture() {
   return t;
 }
 
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
 const cache = {};
 const available = new Set();
 const texLoader = new THREE.TextureLoader();
 let maxAniso = 4;
 
+/** Raise texture filtering to what the GPU supports (called once the renderer exists). */
 export function setMaxAniso(n) { maxAniso = Math.max(1, Math.min(16, n | 0 || 4)); }
 export function texStatus() { return [...available]; }
 
@@ -340,38 +362,18 @@ function withTimeout(promise, ms, label) {
   });
 }
 
+/** Load the embedded original artwork textures (base64 data URIs). No network, no files. */
 export async function preloadTextures(base = '', onProgress = null) {
-  let manifest = [];
-  try {
-    const res = await withTimeout(fetch(base + 'tex/manifest.json', { cache: 'force-cache' }), 9000, 'manifest');
-    if (res && res.ok) manifest = await withTimeout(res.json(), 5000, 'manifest-json');
-  } catch (e) { /* file:// or offline: procedural textures are used */ }
-  if (!Array.isArray(manifest)) manifest = [];
-  let done = 0;
-  const total = manifest.length;
-  await Promise.all(manifest.map(async (entry) => {
-    const name = typeof entry === 'string' ? entry : entry.name;
-    const wantsNormal = typeof entry === 'string' ? true : !!entry.normal;
+  const names = Object.keys(TEXDATA || {});
+  let done = 0, total = names.length;
+  await Promise.all(names.map(async (name) => {
     try {
-      if (!PAINTERS[name]) return;
-      let map = null;
-      for (const ext of ['webp', 'jpg', 'png']) {
-        try { map = await withTimeout(texLoader.loadAsync(`${base}tex/${name}.${ext}`), 12000, name); break; } catch (e) { /* try next */ }
-      }
-      if (!map) throw new Error('no texture file for ' + name);
+      // load every embedded texture; procedural painter is only a fallback
+      const map = await texLoader.loadAsync(TEXDATA[name]);
       map.wrapS = map.wrapT = THREE.RepeatWrapping;
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = maxAniso;
-      let normal = null;
-      if (wantsNormal) {
-        try {
-          normal = await withTimeout(texLoader.loadAsync(`${base}tex/${name}_n.jpg`), 12000, name + '_n');
-          normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
-          normal.colorSpace = THREE.NoColorSpace;
-          normal.anisotropy = maxAniso;
-        } catch (e) { /* normal map is optional */ }
-      }
-      cache[name] = { map, normal, source: 'Poly Haven' };
+      cache[name] = { map, normal: null, source: 'original artwork' };
       available.add(name);
     } catch (e) { /* keep procedural fallback */ }
     finally { done++; if (onProgress) { try { onProgress(done, total); } catch (e) { /* ignore */ } } }
@@ -379,6 +381,7 @@ export async function preloadTextures(base = '', onProgress = null) {
   return { loaded: available.size, total };
 }
 
+/** Get a texture (original artwork if loaded, otherwise procedural). */
 export function tex(name) {
   if (cache[name]) return cache[name].map;
   if (!cache['proc:' + name]) {
@@ -394,6 +397,7 @@ export function textureInfo(name) {
   return (cache[name] && cache[name].source) || 'procedural';
 }
 
+/** Small tileable noise image used as the CSS film grain. */
 export function noiseDataURL() {
   const c = makeCanvas(128, 128, (g, w, h) => {
     const r = rng(5), img = g.createImageData(w, h);
