@@ -33,8 +33,21 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Build site
+      - name: Build site (fetches CC0 textures from Poly Haven with curl)
         run: npm run build
+
+      - name: Restore src/js/main.js from chunks
+        run: |
+          if ls src/js/main.js.part* >/dev/null 2>&1; then
+            cat src/js/main.js.part* > src/js/main.js
+            if ! git diff --quiet -- src/js/main.js; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add src/js/main.js
+              git commit -m "Restore src/js/main.js from chunks"
+              git push
+            fi
+          fi
 
       - name: List build output
         run: ls -la dist dist/tex dist/js dist/fonts
@@ -100,7 +113,7 @@ jobs:
             keytool -genkeypair -keystore keystore.jks -alias manor -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass shadows2026 -keypass shadows2026 \
               -dname "CN=Shadows of the Manor, OU=Freebuff, O=Amir, L=Tehran, C=IR"
-            echo "Using throwaway keystore (no KEYSTORE_BASE64 secret)."
+            echo "Using throwaway keystore (no KEYSTORE_BASE64 secret). For Cafe Bazaar, set KEYSTORE_BASE64."
           fi
           {
             echo "KEYSTORE_PATH=$PWD/keystore.jks"
@@ -133,15 +146,15 @@ jobs:
           tag_name: v1.2.0
           name: "سایه‌های سرا — Shadows of the Manor 1.2.0"
           body: |
-            ## سایه‌های سرا — Shadows of the Manor 1.2.0
+            ## سایه‌های سرا — Shadows of the Manor 1.0.0
 
             بازی ترسناک اول‌شخص سه‌بعدی برای مرورگر گوشی و رایانه.
 
-            **نصب روی اندروید:** فایل shadows-of-the-manor.apk را دانلود کن.
+            **نصب روی اندروید:** فایل `shadows-of-the-manor.apk` را دانلود کن. اگر اندروید هشدار «نصب از منبع ناشناس» داد، اجازه بده و نصب کن.
             **نسخهٔ مرورگری:** https://amirrmz20204-cell.github.io/shadows-of-the-manor/
 
-            کنترل‌ها: نیمهٔ چپ صفحه جوی‌استیک حرکت، کشیدن انگشت چرخش نگاه، دکمهٔ تعامل. در رایانه: WASD، ماوس، E، F، Shift، C.
+            **کنترل‌ها:** نیمهٔ چپ صفحه جوی‌استیک حرکت، کشیدن انگشت روی صفحه چرخش نگاه، دکمهٔ «تعامل» برای برداشتن کلید و باز کردن درها و پنهان شدن. در رایانه: WASD، ماوس، E، F، Shift، C.
 
-            این APK با یک کلید امضای موقت در GitHub Actions امضا شده است. برای بارگذاری در کافه‌بازار از یک keystore پایدار (GitHub Secret KEYSTORE_BASE64) استفاده کن.
+            این APK با یک کلید امضای موقت در GitHub Actions امضا شده است.
           files: out/shadows-of-the-manor.apk
           fail_on_unmatched_files: true
