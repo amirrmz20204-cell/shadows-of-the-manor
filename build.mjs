@@ -68,6 +68,16 @@ function copyStatic() {
 }
 
 async function bundle() {
+  // Reconstruct main.js from committed chunks if present (workaround for large-file upload limits).
+  const jsDir = path.join(SRC, 'js');
+  const partFiles = fs.readdirSync(jsDir)
+    .filter((f) => /^main\.js\.part\d+$/.test(f))
+    .sort();
+  if (partFiles.length) {
+    const code = partFiles.map((f) => fs.readFileSync(path.join(jsDir, f), 'utf8')).join('');
+    fs.writeFileSync(path.join(jsDir, 'main.js'), code, 'utf8');
+    log('reconstructed main.js from', partFiles.length, 'chunks');
+  }
   await esbuild.build({
     entryPoints: [path.join(SRC, 'js', 'main.js')],
     bundle: true,

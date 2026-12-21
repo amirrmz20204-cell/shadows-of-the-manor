@@ -1,0 +1,24 @@
+yer.z = z; if (yaw !== undefined) { player.yaw = yaw; player.pitch = 0; } },
+      give(id) { inv.add(id); },
+      debugOpen(id) { const d = world.doors.find((q) => q.id === id); if (d) { d.locked = false; openDoor(d); } },
+      debugWake() { if (!monsterAwake) { inv.add('masterKey'); wakeMonster(); } },
+      debugInteract() { if (currentInteract) onInteract(true); },
+      forceLightning() { updateLightning(0, true); },
+      setQuality(q) { settings.quality = q; autoTier = q === 'auto' ? autoTier : q; applyTier(q === 'auto' ? autoTier : q, q === 'auto'); },
+      get lightning() { return weather ? weather.value : 0; },
+      get env() { return !!scene.environment; },
+      get torchFx() { return !!(torch.beam && torch.beam.visible); },
+    };
+    if (window.__SOM_CLEAR_ERR) window.__SOM_CLEAR_ERR();
+  } catch (err) {
+    console.error('[SOM] boot failed', err);
+    showBootError(err && err.code === 'NOWEBGL'
+      ? 'مرورگر این گوشی از گرافیک WebGL2 پشتیبانی نمی‌کند. بازی را با Chrome به‌روز باز کن.'
+      : 'خطا در راه‌اندازی بازی: ' + (err && err.message ? err.message : err));
+    return;
+  }
+}
+
+bindUi();
+requestAnimationFrame((t) => { last = t; frame(t); });
+boot();
