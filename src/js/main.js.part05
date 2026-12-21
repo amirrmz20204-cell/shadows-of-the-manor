@@ -1,0 +1,131 @@
+ : settings.quality === 'auto' ? 'auto' : name)));
+}
+
+// ---------------------------------------------------------------------------
+// UI wiring
+// ---------------------------------------------------------------------------
+function bindUi() {
+  const click = (id, fn) => $(id).addEventListener('click', (e) => { audio && audio.uiClick && audio.ready && audio.uiClick(); fn(e); });
+  const pauseBtn = $('btn-pause');
+  pauseBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); pauseGame(); });
+  pauseBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); pauseGame(); }, { passive: false });
+  click('btn-start', () => startGame());
+  click('btn-howto', () => showScreen('screen-howto'));
+  click('btn-settings-menu', () => { syncSettingsUi(); showScreen('screen-settings'); });
+  click('btn-settings-p', () => { pausedFrom = 'pause'; syncSettingsUi(); showScreen('screen-settings'); });
+  click('btn-settings-back', () => { if (state === 'paused' && pausedFrom === 'pause') showScreen('screen-pause'); else showScreen('screen-menu'); });
+  click('btn-howto-back', () => showScreen('screen-menu'));
+  click('btn-resume', () => resumeGame());
+  click('btn-restart-p', () => { hiddenSpot = null; startGame(); });
+  click('btn-menu-p', () => toMenu());
+  click('btn-retry', () => startGame());
+  click('btn-menu-d', () => toMenu());
+  click('btn-again', () => startGame());
+  click('btn-menu-e', () => toMenu());
+
+  document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    settings.quality = b.dataset.q; saveSettings();
+    if (settings.quality === 'auto') { autoTier = isTouch ? 'medium' : 'high'; applyTier(autoTier, true); } else { autoTier = settings.quality; applyTier(settings.quality); }
+    warmup = 1.5; fpsStrikes = 0;
+  }));
+  $('set-sens').addEventListener('input', (e) => { settings.sens = +e.target.value; player.sens = settings.sens; $('sens-val').textContent = fa(settings.sens.toFixed(2)); saveSettings(); });
+  $('set-vol').addEventListener('input', (e) => { settings.volume = +e.target.value; audio.setVolume(settings.volume); $('vol-val').textContent = fa(Math.round(settings.volume * 100)) + '٪'; saveSettings(); });
+  $('set-vib').addEventListener('change', (e) => { settings.vibrate = e.target.checked; saveSettings(); });
+  $('set-invert').addEventListener('change', (e) => { settings.invert = e.target.checked; player.invert = settings.invert; saveSettings(); });
+  window.addEventListener('resize', onResize);
+  window.addEventListener('keydown', (e) => { if ((e.code === 'Escape' || e.code === 'KeyP') && state === 'paused') resumeGame(); });
+  window.addEventListener('orientationchange', () => setTimeout(onResize, 250));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (state === 'playing') pauseGame(); audio.suspend(); }
+    else { if (state === 'playing') audio.resume(); last = performance.now(); }
+  });
+  // block pinch-zoom / double-tap zoom everywhere
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+  document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+}
+function syncSettingsUi() {
+  document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.q === settings.quality));
+  $('set-sens').value = settings.sens; $('sens-val').textContent = fa(settings.sens.toFixed(2));
+  $('set-vol').value = settings.volume; $('vol-val').textContent = fa(Math.round(settings.volume * 100)) + '٪';
+  $('set-vib').checked = settings.vibrate; $('set-invert').checked = settings.invert;
+}
+function onResize() {
+  const w = W(), h = H();
+  if (!renderer) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); }
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+async function boot() {
+  showScreen('screen-boot');
+  const setLoad = (p, t) => { el.loadFill.style.width = p + '%'; if (t) el.loadText.textContent = t; };
+  try {
+    setLoad(6, 'در حال روشن کردن موتور گرافیکی...');
+    initRenderer();
+    setMaxAniso(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(72, W() / H(), 0.05, 90);
+    camera.rotation.order = 'YXZ';
+    scene.add(camera);
+    audio = new AudioEngine(); audio.setVolume(settings.volume);
+    weather = createWeather(() => world, () => audio);
+    setLoad(12, 'در حال خواندن بافت‌های سنگی و چوبی...');
+    await preloadTextures('', (d, t) => setLoad(12 + Math.round(22 * d / Math.max(1, t)), `در حال خواندن بافت‌ها... (${fa(d)} از ${fa(t)})`));
+    setLoad(36, 'در حال بافت دیوارها و کف اتاق‌ها...');
+    await new Promise((r) => setTimeout(r, 20));
+    envTex = createEnvironment(renderer);
+    world = buildWorld(scene, 'high');
+    setLoad(45, 'در حال چیدن مبلمان و قاب‌های قدیمی...');
+    await new Promise((r) => setTimeout(r, 20));
+    buildTorch();
+    player = new Player(camera, torch, {
+      onStep: (run, crouch) => {
+        audio.footstep(run, crouch);
+        emitNoise(player.x, player.z, run ? 9.5 : crouch ? 1.3 : 3.8);
+        if (run) vibrate(8);
+      },
+      onTorch: (on) => { audio.flashlightClick(); },
+      onCrouch: (c) => { el.btnCrouch.classList.toggle('on', c); },
+      onRun: (r) => { el.btnRun.classList.toggle('on', r); },
+      onInteract: (down) => onInteract(down),
+      onPause: () => { if (state === 'playing') pauseGame(); },
+      onMessage: (t, c) => showMsg(t, c || ''),
+    });
+    player.sens = settings.sens; player.invert = settings.invert;
+    player.bind(app, touchEl, { stickBase: el.stickBase, stickKnob: el.stickKnob, use: el.btnUse, torch: el.btnTorch, run: el.btnRun, crouch: el.btnCrouch }, () => state === 'playing');
+    monster = new Monster(scene, world, audio, onMonsterAttack);
+    // the ghostly apparition that vanishes when you enter the corridor
+    {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: 0x010103 });
+      const robe = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.9, 10), mat); robe.position.y = 0.95; g.add(robe);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), mat); head.position.y = 2.08; g.add(head);
+      const eyeM = new THREE.MeshBasicMaterial({ color: 0xbfd0ff });
+      for (const sx of [-0.07, 0.07]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.026, 6, 6), eyeM); e.position.set(sx, 2.1, 0.18); g.add(e); }
+      g.visible = false; g.rotation.y = Math.PI;
+      scene.add(g); monster.ghost = g; monster.ghostT = 0;
+    }
+    setLoad(88, 'در حال بیدار کردن سایه‌ها...');
+    resetLevel();
+    applyTier(settings.quality === 'auto' ? autoTier : settings.quality, settings.quality === 'auto');
+    syncSettingsUi();
+    // first render (compiles shaders while the boot screen is still up)
+    renderer.compile(scene, camera);
+    camera.position.set(24.3, 1.72, 29.6); camera.rotation.set(-0.03, 0.12, 0);
+    render(0.016);
+    setLoad(100, 'آماده است.');
+    await new Promise((r) => setTimeout(r, 250));
+    state = 'menu';
+    showScreen('screen-menu');
+    // expose a small read-only debug handle for automated checks
+    window.__SOM = {
+      get state() { return state; }, get tier() { return tierName; }, get objIndex() { return objIndex; },
+      get fps() { return fpsFrames; }, get textures() { return texStatus(); },
+      player, monster, world, camera, renderer, settings,
+      get inv() { return [...inv]; }, get prompt() { return currentInteract ? currentInteract.label : null; }, get hidden() { return !!hiddenSpot; },
+      teleport(x, z, yaw) { player.x = x; pla
