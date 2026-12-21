@@ -23,9 +23,20 @@ const fa = (n) => String(n).replace(/\d/g, (d) => FA_DIGITS[+d]);
 // Settings
 // ---------------------------------------------------------------------------
 const SETTINGS_KEY = 'som-settings-v1';
-const settings = { quality: 'auto', sens: 1, volume: 0.8, vibrate: true, invert: false };
+const settings = { quality: 'auto', sens: 1, volume: 0.8, vibrate: true, invert: false, difficulty: 'medium' };
+const PROGRESS_KEY = 'som-progress-v1';
+let progress = { unlocked: [0], best: {}, items: [], difficulty: 'medium' };
+function loadProgress() {
+  try { const raw = localStorage.getItem(PROGRESS_KEY); if (raw) progress = Object.assign(progress, JSON.parse(raw)); } catch (e) { /* ignore */ }
+  if (!Array.isArray(progress.unlocked)) progress.unlocked = [0];
+  if (!progress.best) progress.best = {};
+  if (!Array.isArray(progress.items)) progress.items = [];
+  if (progress.difficulty) settings.difficulty = progress.difficulty;
+}
+function saveProgress() { try { progress.difficulty = settings.difficulty; localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); } catch (e) { /* ignore */ } }
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) { /* ignore */ }
-const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ } };
+loadProgress();
+const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ } saveProgress(); };
 
 const TIERS = {
   high: { dpr: 1.6, shadow: 1024, bloom: true, grade: true, lights: 3, fog: 0.027, env: true, beam: true },
@@ -51,7 +62,7 @@ const el = {
   stickBase: $('stick-base'), stickKnob: $('stick-knob'), btnUse: $('btn-use'), btnTorch: $('btn-torch'), btnRun: $('btn-run'), btnCrouch: $('btn-crouch'),
   loadFill: $('load-fill'), loadText: $('load-text'), deathStats: $('death-stats'), endingStats: $('ending-stats'),
 };
-const SCREENS = ['screen-boot', 'screen-menu', 'screen-settings', 'screen-howto', 'screen-pause', 'screen-death', 'screen-ending', 'screen-fade'];
+const SCREENS = ['screen-boot', 'screen-menu', 'screen-settings', 'screen-howto', 'screen-pause', 'screen-death', 'screen-ending', 'screen-fade', 'screen-levels'];
 function showScreen(id) { for (const s of SCREENS) $(s).classList.toggle('hidden', s !== id); }
 function hideScreens() { for (const s of SCREENS) $(s).classList.add('hidden'); }
 
@@ -65,8 +76,9 @@ let renderer, scene, camera, composer = null, gradePass = null, bloomPass = null
 let world, player, monster, audio, torch = { light: null, base: 30 };
 let tier = TIERS.medium;
 let weather = null;
-const W = () => document.documentElement.clientWidth || window.innerWidth || 360;
-const H = () => document.documentElement.clientHeight || window.innerHeight || 640;
+const portraitFrame = () => window.innerWidth > window.innerHeight || document.body.classList.contains('portrait-fit');
+const W = () => portraitFrame() ? Math.min(window.innerWidth, window.innerHeight * 9 / 16) : (document.documentElement.clientWidth || window.innerWidth || 360);
+const H = () => portraitFrame() ? window.innerHeight : (document.documentElement.clientHeight || window.innerHeight || 640);
 
 function showBootError(msg) {
   try {
@@ -106,44 +118,4 @@ function initRenderer() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.autoClear = true;
-}
-
-function makeComposer(t) {
-  disposComposer();
-  if (!t.grade) return;
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  if (t.bloom) {
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(W(), H()), 0.34, 0.55, 0.86);
-    composer.addPass(bloomPass);
-  }
-  gradePass = new ShaderPass(GradeShader);
-  composer.addPass(gradePass);
-  composer.addPass(new OutputPass());
-  composer.setPixelRatio(renderer.getPixelRatio());
-  composer.setSize(W(), H());
-}
-function disposComposer() {
-  if (!composer) return;
-  for (const p of composer.passes) if (p.dispose) p.dispose();
-  if (composer.renderTarget1) composer.renderTarget1.dispose();
-  if (composer.renderTarget2) composer.renderTarget2.dispose();
-  composer = null; gradePass = null; bloomPass = null;
-}
-
-function buildTorch() { torch = buildTorchRig(camera, tier, tier.shadow); }
-function updateTorchFx(level) { applyTorchFx(torch, tier, level); }
-function updateLightning(dt, force = false) { if (weather) weather.update(dt, force); }
-
-// ---------------------------------------------------------------------------
-// Game state
-// ---------------------------------------------------------------------------
-let state = 'boot';
-let gameTime = 0, runStats = { batteries: 0, hides: 0, chased: 0 };
-let objIndex = 0, inv = new Set();
-let hiddenSpot = null, hideBlend = 0, hideKnown = false;
-let holdT = 0, holdTarget = null, holdStart = 0, interactHeld = false;
-let jsT = 0, winT = 0, currentInteract = null, pausedFrom = 'playing';
-let monsterAwake = fa
+  renderer.shadowMap.type = THREE.PCFSoftShadowMa
