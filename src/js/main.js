@@ -23,9 +23,20 @@ const fa = (n) => String(n).replace(/\d/g, (d) => FA_DIGITS[+d]);
 // Settings
 // ---------------------------------------------------------------------------
 const SETTINGS_KEY = 'som-settings-v1';
-const settings = { quality: 'auto', sens: 1, volume: 0.8, vibrate: true, invert: false };
+const settings = { quality: 'auto', sens: 1, volume: 0.8, vibrate: true, invert: false, difficulty: 'medium' };
+const PROGRESS_KEY = 'som-progress-v1';
+let progress = { unlocked: [0], best: {}, items: [], difficulty: 'medium' };
+function loadProgress() {
+  try { const raw = localStorage.getItem(PROGRESS_KEY); if (raw) progress = Object.assign(progress, JSON.parse(raw)); } catch (e) { /* ignore */ }
+  if (!Array.isArray(progress.unlocked)) progress.unlocked = [0];
+  if (!progress.best) progress.best = {};
+  if (!Array.isArray(progress.items)) progress.items = [];
+  if (progress.difficulty) settings.difficulty = progress.difficulty;
+}
+function saveProgress() { try { progress.difficulty = settings.difficulty; localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); } catch (e) { /* ignore */ } }
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) { /* ignore */ }
-const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ } };
+loadProgress();
+const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ } saveProgress(); };
 
 const TIERS = {
   high: { dpr: 1.6, shadow: 1024, bloom: true, grade: true, lights: 3, fog: 0.027, env: true, beam: true },
@@ -51,7 +62,7 @@ const el = {
   stickBase: $('stick-base'), stickKnob: $('stick-knob'), btnUse: $('btn-use'), btnTorch: $('btn-torch'), btnRun: $('btn-run'), btnCrouch: $('btn-crouch'),
   loadFill: $('load-fill'), loadText: $('load-text'), deathStats: $('death-stats'), endingStats: $('ending-stats'),
 };
-const SCREENS = ['screen-boot', 'screen-menu', 'screen-settings', 'screen-howto', 'screen-pause', 'screen-death', 'screen-ending', 'screen-fade'];
+const SCREENS = ['screen-boot', 'screen-menu', 'screen-settings', 'screen-howto', 'screen-pause', 'screen-death', 'screen-ending', 'screen-fade', 'screen-levels'];
 function showScreen(id) { for (const s of SCREENS) $(s).classList.toggle('hidden', s !== id); }
 function hideScreens() { for (const s of SCREENS) $(s).classList.add('hidden'); }
 
@@ -65,8 +76,9 @@ let renderer, scene, camera, composer = null, gradePass = null, bloomPass = null
 let world, player, monster, audio, torch = { light: null, base: 30 };
 let tier = TIERS.medium;
 let weather = null;
-const W = () => document.documentElement.clientWidth || window.innerWidth || 360;
-const H = () => document.documentElement.clientHeight || window.innerHeight || 640;
+const portraitFrame = () => window.innerWidth > window.innerHeight || document.body.classList.contains('portrait-fit');
+const W = () => portraitFrame() ? Math.min(window.innerWidth, window.innerHeight * 9 / 16) : (document.documentElement.clientWidth || window.innerWidth || 360);
+const H = () => portraitFrame() ? window.innerHeight : (document.documentElement.clientHeight || window.innerHeight || 640);
 
 function showBootError(msg) {
   try {
@@ -263,6 +275,28 @@ function win() {
   el.endingStats.innerHTML = `زمان فرار: <b>${fa(Math.floor(gameTime / 60))}:${fa(String(Math.floor(gameTime % 60)).padStart(2, '0'))}</b><br>بار پنهان شدی: <b>${fa(runStats.hides)}</b> &nbsp;•&nbsp; باتری‌های برداشته‌شده: <b>${fa(runStats.batteries)}</b>`;
   showScreen('screen-ending');
   flashEl.style.opacity = 0;
+  // save progress / unlock next level
+  if (!progress.unlocked.includes(1)) progress.unlocked.push(1);
+  progress.best[0] = Math.min(progress.best[0] || Infinity, gameTime);
+  progress.items = runStats ? (progress.items || []) : progress.items;
+  saveProgress();
+}
+function renderLevels() {
+  const list = $('levels-list'); if (!list) return;
+  list.innerHTML = '';
+  const levels = [{ title: 'سایه‌های سرا', hint: 'مرحله پیش‌فرض' }];
+  levels.forEach((lv, i) => {
+    const unlocked = progress.unlocked.includes(i);
+    const card = document.createElement('div');
+    card.className = 'level-card' + (unlocked ? '' : ' locked');
+    const best = progress.best[i] ? `بهترین: ${fa(Math.floor(progress.best[i] / 60))}:${fa(String(Math.floor(progress.best[i] % 60)).padStart(2, '0'))}` : 'بدون رکورد';
+    card.innerHTML = unlocked
+      ? `<div class="lc-title">${lv.title}</div><div class="lc-best">${best}</div><button class="btn small" data-i="${i}">بازی</button>`
+      : `<div class="lc-title">${lv.title}</div><div class="lc-lock">🔒</div><div class="lc-hint">${lv.hint}</div>`;
+    list.appendChild(card);
+    const btn = card.querySelector('button');
+    if (btn) btn.addEventListener('click', () => { showScreen('screen-menu'); startGame(); });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -373,6 +407,8 @@ function takePickup(p) {
   p.taken = true; if (p.mesh) p.mesh.visible = false;
   audio.pickup(p.kind);
   vibrate(18);
+  if (!progress.items.includes(p.id || p.kind)) progress.items.push(p.id || p.kind);
+  saveProgress();
   emitNoise(player.x, player.z, 3.5);
   if (p.kind === 'battery') {
     runStats.batteries++;
@@ -517,7 +553,7 @@ function stepGame(dt) {
   // monster
   if (monsterAwake) {
     monster.update(dt, { x: player.x, z: player.z }, {
-      camYaw: player.yaw, eyeY: player.eyeY, hidden: player.hidden, crouch: player.crouch, beamOn, lightOn: player.lightOn,
+      camYaw: player.yaw, eyeY: player.eyeY, hidden: player.hidden, crouch: player.crouch, beamOn, lightOn: player.lightOn, difficulty: settings.difficulty,
     });
     if (state !== 'playing') return; // attack started
     // hidden players get found if the monster saw them hide
@@ -571,7 +607,7 @@ function onMonsterAttack() {
 
 function stepJumpscare(dt) {
   jsT += dt;
-  monster.update(dt, { x: player.x, z: player.z }, { camYaw: player.yaw, eyeY: player.eyeY, hidden: false, crouch: false, beamOn: false, lightOn: false });
+      monster.update(dt, { x: player.x, z: player.z }, { camYaw: player.yaw, eyeY: player.eyeY, hidden: false, crouch: false, beamOn: false, lightOn: false, difficulty: settings.difficulty });
   const s = Math.sin(jsT * 58) * 0.028 * Math.max(0, 1 - jsT);
   camera.position.x += s; camera.position.y += Math.cos(jsT * 47) * 0.02 * Math.max(0, 1 - jsT);
   camera.rotation.z = Math.sin(jsT * 51) * 0.05 * Math.max(0, 1 - jsT);
@@ -711,11 +747,18 @@ function bindUi() {
   click('btn-menu-d', () => toMenu());
   click('btn-again', () => startGame());
   click('btn-menu-e', () => toMenu());
+  click('btn-levels', () => { renderLevels(); showScreen('screen-levels'); });
+  click('btn-levels-end', () => { renderLevels(); showScreen('screen-levels'); });
+  click('btn-levels-back', () => showScreen('screen-menu'));
+  click('btn-portrait', () => { document.body.classList.toggle('portrait-fit'); settings.portraitFit = document.body.classList.contains('portrait-fit'); saveSettings(); });
 
   document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
     settings.quality = b.dataset.q; saveSettings();
     if (settings.quality === 'auto') { autoTier = isTouch ? 'medium' : 'high'; applyTier(autoTier, true); } else { autoTier = settings.quality; applyTier(settings.quality); }
     warmup = 1.5; fpsStrikes = 0;
+  }));
+  document.querySelectorAll('#difficulty-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    settings.difficulty = b.dataset.d; if (player) player.difficulty = settings.difficulty; saveProgress(); saveSettings(); syncSettingsUi();
   }));
   $('set-sens').addEventListener('input', (e) => { settings.sens = +e.target.value; player.sens = settings.sens; $('sens-val').textContent = fa(settings.sens.toFixed(2)); saveSettings(); });
   $('set-vol').addEventListener('input', (e) => { settings.volume = +e.target.value; audio.setVolume(settings.volume); $('vol-val').textContent = fa(Math.round(settings.volume * 100)) + '٪'; saveSettings(); });
@@ -735,6 +778,7 @@ function bindUi() {
 }
 function syncSettingsUi() {
   document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.q === settings.quality));
+  document.querySelectorAll('#difficulty-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.d === settings.difficulty));
   $('set-sens').value = settings.sens; $('sens-val').textContent = fa(settings.sens.toFixed(2));
   $('set-vol').value = settings.volume; $('vol-val').textContent = fa(Math.round(settings.volume * 100)) + '٪';
   $('set-vib').checked = settings.vibrate; $('set-invert').checked = settings.invert;
@@ -785,7 +829,7 @@ async function boot() {
       onPause: () => { if (state === 'playing') pauseGame(); },
       onMessage: (t, c) => showMsg(t, c || ''),
     });
-    player.sens = settings.sens; player.invert = settings.invert;
+    player.sens = settings.sens; player.invert = settings.invert; player.difficulty = settings.difficulty;
     player.bind(app, touchEl, { stickBase: el.stickBase, stickKnob: el.stickKnob, use: el.btnUse, torch: el.btnTorch, run: el.btnRun, crouch: el.btnCrouch }, () => state === 'playing');
     monster = new Monster(scene, world, audio, onMonsterAttack);
     // the ghostly apparition that vanishes when you enter the corridor
@@ -803,6 +847,7 @@ async function boot() {
     resetLevel();
     applyTier(settings.quality === 'auto' ? autoTier : settings.quality, settings.quality === 'auto');
     syncSettingsUi();
+    if (settings.portraitFit) document.body.classList.add('portrait-fit');
     // first render (compiles shaders while the boot screen is still up)
     renderer.compile(scene, camera);
     camera.position.set(24.3, 1.72, 29.6); camera.rotation.set(-0.03, 0.12, 0);
