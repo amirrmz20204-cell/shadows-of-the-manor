@@ -1,0 +1,189 @@
+ { holdT = 0; holdTarget = null; holdStart = 0; el.hold.classList.add('hidden'); } return; }
+  if (state !== 'playing') return;
+  const it = currentInteract;
+  if (!it) return;
+  if (it.type === 'unhide') { exitHide(); return; }
+  if (it.type === 'pickup') { takePickup(it.obj); return; }
+  if (it.type === 'hide') { enterHide(it.obj); return; }
+  if (it.type === 'fusebox') {
+    if (!hasKey('fuse')) { audio.doorCreak(world.fuseBox.pos, true, true); showMsg('جعبهٔ برق خالی است. فیوز لازم داری.', 'warn'); emitNoise(player.x, player.z, 5); return; }
+    inv.delete('fuse');
+    world.setFuse(true);
+    audio.powerOn();
+    vibrate(40);
+    showMsg('برق وصل شد! چراغ‌های راهرو با تأخیر روشن شدند...', 'good', 5200);
+    refreshObjective();
+    emitNoise(player.x, player.z, 16);
+    return;
+  }
+  if (it.type === 'door') {
+    const d = it.obj;
+    if (d.locked) {
+      if (!hasKey(d.lock)) {
+        audio.doorCreak(new THREE.Vector3(d.wx, 1.3, d.wz), true, true);
+        showMsg(d.isExit ? 'درِ اصلی با سه قفل بسته شده. کلید اصلی کجاست؟' : `درِ ${d.label} قفل است. ${KEY_NAMES[d.lock]} لازم داری.`, 'warn');
+        emitNoise(player.x, player.z, 7.5);
+        vibrate(30);
+        return;
+      }
+      d.locked = false;
+      showMsg(`درِ ${d.label} را با ${KEY_NAMES[d.lock]} باز کردی.`, 'good');
+    }
+    if (d.isExit) {
+      holdTarget = d; holdT = 0.001; holdStart = performance.now(); el.hold.classList.remove('hidden');
+      return;
+    }
+    openDoor(d);
+  }
+}
+
+function openDoor(d) {
+  if (d.amount > 0.4) return;
+  d.target = 1; d.opened = true;
+  audio.doorCreak(new THREE.Vector3(d.wx, 1.3, d.wz), true);
+  emitNoise(player.x, player.z, 6);
+  refreshObjective();
+}
+
+function takePickup(p) {
+  if (p.taken) return;
+  if (p.kind === 'battery' && player.battery >= 98) { showMsg('باتری چراغ‌قوه هنوز پر است.', ''); return; }
+  p.taken = true; if (p.mesh) p.mesh.visible = false;
+  audio.pickup(p.kind);
+  vibrate(18);
+  emitNoise(player.x, player.z, 3.5);
+  if (p.kind === 'battery') {
+    runStats.batteries++;
+    player.battery = Math.min(100, player.battery + 45); player.lowWarned = false;
+    showMsg('باتری را عوض کردی. چراغ‌قوه دوباره جان گرفت.', 'good');
+  } else if (p.kind === 'note') {
+    showMsg(p.text, '', 9000);
+  } else if (p.kind === 'fuse') {
+    inv.add('fuse');
+    showMsg('فیوز را برداشتی. جعبهٔ برق در انتهای راهرو، روی دیوار است.', 'good', 5200);
+    refreshObjective();
+  } else if (p.kind === 'key') {
+    inv.add(p.id);
+    if (p.id === 'libraryKey') showMsg('کلید کتابخانه را برداشتی. درِ کتابخانه در بخش غربی راهرو است.', 'good', 5200);
+    if (p.id === 'bedroomKey') showMsg('کلید اتاق خواب را برداشتی. اتاق خواب پدری وسط راهروی شمالی است.', 'good', 5200);
+    if (p.id === 'masterKey') { showMsg('کلید اصلی را برداشتی... چیزی در تاریکی بیدار شد!', 'warn', 6000); wakeMonster(); }
+    refreshObjective();
+  }
+}
+
+function wakeMonster() {
+  if (monsterAwake) return;
+  monsterAwake = true;
+  monster.awaken(1.6 * CELL, 6.5 * CELL); // far west end of the corridor
+  audio.stinger(0.85); audio.thunder();
+  vibrate([60, 50, 120]);
+  // slam the corridor doors
+  for (const d of world.doors) { if (d.id === 'bedroomDoor' || d.id === 'kitchenDoor') { d.target = 0; d.opened = false; } }
+  audio.doorCreak(new THREE.Vector3(world.R.bedroom.z2w, 1.3, 18), false);
+  flashEl.classList.add('red'); flashEl.style.opacity = 0.5;
+  setTimeout(() => { flashEl.style.opacity = 0; }, 160);
+  monster.enrage(player.x, player.z);
+  refreshObjective();
+  setTimeout(() => { if (state === 'playing') showMsg('سایه بیدار شد. صدای قدم‌هایش را می‌شنوی؟ چراغ‌قوه را روی صورتش بگیر یا پنهان شو.', 'warn', 6500); }, 1800);
+}
+
+function enterHide(h) {
+  if (hiddenSpot) return;
+  hiddenSpot = h; hideBlend = 0;
+  player.hidden = true; player.crouch = false;
+  runStats.hides++;
+  audio.creak(0.5, h.pos);
+  showMsg('پنهان شدی. نفس نکش...', '', 3200);
+  vibrate(20);
+  hideKnown = monsterAwake && (monster.state === 'chase' || (monster.seesPlayer && monster.dist < 8.5));
+  if (hideKnown) { monster._setTarget(h.pos.x, h.pos.z); if (monster.state === 'patrol' || monster.state === 'search') monster.state = 'investigate'; }
+  el.btnRun.classList.remove('on'); el.btnCrouch.classList.remove('on'); el.btnUse.classList.add('on');
+}
+function exitHide() {
+  if (!hiddenSpot) return;
+  const h = hiddenSpot;
+  player.hidden = false;
+  player.x = h.exitX; player.z = h.exitZ; player.yaw = h.exitYaw; player.pitch = 0;
+  hiddenSpot = null; hideKnown = false;
+  el.hiddenOverlay.classList.add('hidden'); el.btnUse.classList.remove('on');
+  audio.creak(0.35);
+  showMsg('از مخفیگاه بیرون آمدی.', '', 2200);
+  emitNoise(player.x, player.z, 3);
+}
+
+function triggerApparition() {
+  if (apparitionDone || !monster.ghost) return;
+  apparitionDone = true;
+  const fromWest = player.x > 24;
+  monster.ghost.position.set(fromWest ? 5.2 : 42.8, 1.55, 19.5);
+  monster.ghost.visible = true; monster.ghostT = 1.35;
+  audio.stinger(0.7); audio.whisper(1.5);
+  vibrate([40, 60, 90]);
+}
+
+// ---------------------------------------------------------------------------
+// Per-frame logic
+// ---------------------------------------------------------------------------
+function updateCameraPlaying(dt) {
+  if (hiddenSpot) {
+    hideBlend = Math.min(1, hideBlend + dt * 3.4);
+    const e = hideBlend * hideBlend * (3 - 2 * hideBlend);
+    camera.position.set(
+      player.x + (hiddenSpot.camPos.x - player.x) * e,
+      player.eyeY + (hiddenSpot.camPos.y - player.eyeY) * e,
+      player.z + (hiddenSpot.camPos.z - player.z) * e,
+    );
+    camera.rotation.y = player.yaw + angDiff(hiddenSpot.camYaw, player.yaw) * e;
+    camera.rotation.x = player.pitch + (0.02 - player.pitch) * e;
+  } else {
+    camera.position.set(player.x, player.eyeY, player.z);
+    camera.rotation.y = player.yaw; camera.rotation.x = player.pitch;
+  }
+  camera.rotation.z = player.hidden ? Math.sin(gameTime * 6) * 0.005 : Math.sin(player.bobT * 0.5) * 0.006 * player.bobAmp;
+}
+
+function stepGame(dt) {
+  gameTime += dt;
+  world.update(dt);
+  updateLightning(dt);
+  if (!hiddenSpot) player.update(dt, world); else { player.hidden = true; player.update(dt, world); }
+  updateCameraPlaying(dt);
+
+  // room tracking
+  const cell = world.cellAt(player.x, player.z);
+  const room = cell && cell.room;
+  if (room && room !== currentRoom) {
+    currentRoom = room;
+    if (!seenRooms.has(room)) { seenRooms.add(room); showMsg(world.R[room].label, '', 2400); }
+    if (room === 'corridor' && !apparitionDone && !monsterAwake) triggerApparition();
+  }
+
+  // interactions
+  currentInteract = findInteraction();
+  const promptVisible = !!currentInteract && !hiddenSpot;
+  el.prompt.classList.toggle('hidden', !promptVisible);
+  el.crosshair.classList.toggle('active', !!currentInteract);
+  if (promptVisible) { el.promptKey.textContent = currentInteract.key; el.promptText.textContent = currentInteract.label; }
+  el.hiddenOverlay.classList.toggle('hidden', !hiddenSpot);
+
+  // hold-to-open the front door
+  if (holdTarget && interactHeld && state === 'playing') {
+    holdT = (performance.now() - holdStart) / 1000;
+    el.holdFill.style.width = clamp(holdT / 2.0, 0, 1) * 100 + '%';
+    el.promptKey.textContent = 'نگه دار'; el.promptText.textContent = 'در حال باز کردن درِ اصلی...';
+    if (holdT >= 2.0) {
+      const d = holdTarget; holdTarget = null; holdT = 0; el.hold.classList.add('hidden');
+      d.target = 1; d.opened = true; audio.doorCreak(new THREE.Vector3(d.wx, 1.3, d.wz), true);
+      state = 'winning'; winT = 0;
+      flashEl.style.opacity = 1; flashEl.classList.remove('red');
+      return;
+    }
+  } else if (!holdTarget) { el.hold.classList.add('hidden'); }
+
+  // beam check (flashlight pointed at the monster)
+  let beamOn = false;
+  if (monsterAwake && player.lightOn && player.battery > 0 && !player.hidden) {
+    const dx = monster.x - player.x, dz = monster.z - player.z, d = Math.hypot(dx, dz);
+    if (d > 0.1 && d < 12) {
+      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+      const ang = Ma
