@@ -5,5 +5,9 @@ android/build/
 android/app/build/
 android/local.properties
 android/keystore.jks
-android/app/src/main/assets/www/
 *.log
+e2e.mjs
+tests/
+flow.mjs
+jump.mjs
+src/tex/texdata.js
