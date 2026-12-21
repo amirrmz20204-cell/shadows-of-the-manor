@@ -1,24 +1,175 @@
-yer.z = z; if (yaw !== undefined) { player.yaw = yaw; player.pitch = 0; } },
-      give(id) { inv.add(id); },
-      debugOpen(id) { const d = world.doors.find((q) => q.id === id); if (d) { d.locked = false; openDoor(d); } },
-      debugWake() { if (!monsterAwake) { inv.add('masterKey'); wakeMonster(); } },
-      debugInteract() { if (currentInteract) onInteract(true); },
-      forceLightning() { updateLightning(0, true); },
-      setQuality(q) { settings.quality = q; autoTier = q === 'auto' ? autoTier : q; applyTier(q === 'auto' ? autoTier : q, q === 'auto'); },
-      get lightning() { return weather ? weather.value : 0; },
-      get env() { return !!scene.environment; },
-      get torchFx() { return !!(torch.beam && torch.beam.visible); },
-    };
-    if (window.__SOM_CLEAR_ERR) window.__SOM_CLEAR_ERR();
-  } catch (err) {
-    console.error('[SOM] boot failed', err);
-    showBootError(err && err.code === 'NOWEBGL'
-      ? 'مرورگر این گوشی از گرافیک WebGL2 پشتیبانی نمی‌کند. بازی را با Chrome به‌روز باز کن.'
-      : 'خطا در راه‌اندازی بازی: ' + (err && err.message ? err.message : err));
-    return;
-  }
+lse, apparitionDone = false;
+let seenRooms = new Set(), currentRoom = null;
+let fear = 0, wasChasing = false, wasStunned = false, lowBattMsg = false;
+const OBJ = [
+  'از عمارت بیرون برو. اول فیوز جعبهٔ برق را پیدا کن؛ آشپزخانه را بگرد.',
+  'فیوز را در جعبهٔ برق انتهای راهرو نصب کن.',
+  'کلید کتابخانه را از اتاق غذاخوری بردار.',
+  'درِ کتابخانه را باز کن و کلید اتاق خواب را پیدا کن.',
+  'درِ اتاق خواب پدری را باز کن و کلید اصلی را بردار.',
+  'با کلید اصلی خودت را به درِ اصلی برسان و فرار کن!',
+];
+const KEY_NAMES = { libraryKey: 'کلید کتابخانه', bedroomKey: 'کلید اتاق خواب', masterKey: 'کلید اصلی' };
+
+function vibrate(pattern) { if (settings.vibrate && navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) { /* ignore */ } } }
+
+function showMsg(text, cls = '', dur = 4200) {
+  const m = document.createElement('div');
+  m.className = 'msg ' + cls; m.textContent = text;
+  while (el.messages.children.length >= 3) el.messages.removeChild(el.messages.firstChild);
+  el.messages.appendChild(m);
+  setTimeout(() => { m.classList.add('out'); setTimeout(() => m.remove(), 650); }, dur);
+}
+function refreshObjective(announce = true) {
+  const has = (id) => inv.has(id);
+  const opened = (id) => { const d = world.doors.find((q) => q.id === id); return !!(d && d.opened); };
+  let i = 0;
+  if (monsterAwake || has('masterKey')) i = 5;
+  else if (has('bedroomKey') || opened('bedroomDoor')) i = 4;
+  else if (has('libraryKey') || opened('libraryDoor')) i = 3;
+  else if (world.fuseInstalled) i = 2;
+  else if (has('fuse')) i = 1;
+  if (i === objIndex && el.objectiveText.textContent) return;
+  objIndex = i;
+  el.objectiveText.textContent = OBJ[i];
+  el.objective.classList.remove('flash'); void el.objective.offsetWidth; el.objective.classList.add('flash');
+  if (announce) showMsg('هدف جدید: ' + OBJ[i], 'good', 5200);
 }
 
-bindUi();
-requestAnimationFrame((t) => { last = t; frame(t); });
-boot();
+function resetLevel() {
+  gameTime = 0; runStats = { batteries: 0, hides: 0, chased: 0 }; objIndex = 0; inv = new Set();
+  hiddenSpot = null; hideBlend = 0; hideKnown = false; holdT = 0; holdTarget = null; holdStart = 0; interactHeld = false;
+  monsterAwake = false; apparitionDone = false; seenRooms = new Set(); currentRoom = null; fear = 0; wasChasing = false; wasStunned = false;
+  el.objectiveText.textContent = OBJ[0];
+  world.setFuse(false);
+  for (const d of world.doors) { d.target = 0; d.amount = 0; d.opened = false; d.locked = !!d.lock; d.collider.active = true; for (const lf of d.leaves) lf.hinge.rotation.y = lf.baseAngle; }
+  for (const p of world.pickups) { p.taken = false; if (p.mesh) p.mesh.visible = true; }
+  monster.reset();
+  if (monster.ghost) monster.ghost.visible = false;
+  player.reset(world.spawn);
+  player.battery = 100; player.lightOn = true; player.lowWarned = false;
+  el.messages.innerHTML = '';
+  el.hiddenOverlay.classList.add('hidden');
+  el.hold.classList.add('hidden');
+  fearEl.style.opacity = 0;
+  flashEl.style.opacity = 0; flashEl.classList.remove('red');
+  el.btnRun.classList.remove('on'); el.btnCrouch.classList.remove('on'); el.btnTorch.classList.add('on');
+  updateTorchFx(0);
+  updateHud(0);
+}
+
+async function startGame() {
+  await audio.init();
+  audio.startAmbience();
+  audio.setVolume(settings.volume);
+  resetLevel();
+  state = 'playing';
+  hideScreens(); hud.classList.remove('hidden');
+  touchEl.classList.toggle('hidden', !isTouch);
+  el.desktopHint.classList.toggle('hidden', isTouch);
+  warmup = 2.2; fpsStrikes = 0;
+  showMsg('نیمه‌شب است. درِ اصلی قفل است و بوی خاک کهنه می‌آید...', '', 5200);
+  setTimeout(() => { if (state === 'playing' && objIndex === 0) showMsg('راهنما: با چراغ‌قوه راه را پیدا کن. در آشپزخانه را بگرد.', '', 5200); }, 3600);
+}
+
+function pauseGame() {
+  if (state !== 'playing') return;
+  pausedFrom = 'playing';
+  state = 'paused';
+  player.unlockPointer();
+  audio.suspend();
+  interactHeld = false; holdT = 0; holdTarget = null; holdStart = 0;
+  showScreen('screen-pause');
+}
+function resumeGame() {
+  if (state !== 'paused') return;
+  state = 'playing';
+  hideScreens();
+  audio.resume();
+  warmup = 1.2;
+}
+function toMenu() {
+  state = 'menu';
+  audio.resume();
+  audio.stopAmbience();
+  player.unlockPointer();
+  resetLevel();
+  hud.classList.add('hidden'); touchEl.classList.add('hidden');
+  showScreen('screen-menu');
+}
+function die() {
+  state = 'dead';
+  audio.stopAmbience(); audio.death();
+  player.unlockPointer();
+  hud.classList.add('hidden'); touchEl.classList.add('hidden');
+  el.deathStats.innerHTML = `زمان بازی: <b>${fa(Math.floor(gameTime / 60))}:${fa(String(Math.floor(gameTime % 60)).padStart(2, '0'))}</b><br>بار پنهان شدی: <b>${fa(runStats.hides)}</b> &nbsp;•&nbsp; باتری‌های برداشته‌شده: <b>${fa(runStats.batteries)}</b>`;
+  showScreen('screen-death');
+  flashEl.style.opacity = 1; flashEl.classList.remove('red');
+  setTimeout(() => { flashEl.style.opacity = 0; }, 140);
+}
+function win() {
+  state = 'won';
+  audio.stopAmbience(); audio.victory();
+  player.unlockPointer();
+  hud.classList.add('hidden'); touchEl.classList.add('hidden');
+  el.endingStats.innerHTML = `زمان فرار: <b>${fa(Math.floor(gameTime / 60))}:${fa(String(Math.floor(gameTime % 60)).padStart(2, '0'))}</b><br>بار پنهان شدی: <b>${fa(runStats.hides)}</b> &nbsp;•&nbsp; باتری‌های برداشته‌شده: <b>${fa(runStats.batteries)}</b>`;
+  showScreen('screen-ending');
+  flashEl.style.opacity = 0;
+}
+
+// ---------------------------------------------------------------------------
+// Interaction
+// ---------------------------------------------------------------------------
+function hasKey(id) { return inv.has(id); }
+function emitNoise(x, z, radius) { if (monsterAwake) monster.hear(x, z, radius); }
+
+function facing(dx, dz, dist) {
+  if (dist < 0.9) return true;
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  return (fx * dx + fz * dz) / dist > 0.2;
+}
+
+function findInteraction() {
+  if (hiddenSpot) return { type: 'unhide', label: 'بیرون آمدن از ' + hiddenSpot.label, key: 'تعامل' };
+  const px = player.x, pz = player.z;
+  let best = null;
+  const consider = (o, dist) => { if (!best || dist < best.dist) best = { ...o, dist }; };
+  // pickups
+  for (const p of world.pickups) {
+    if (p.taken) continue;
+    const dx = p.pos.x - px, dz = p.pos.z - pz, d = Math.hypot(dx, dz);
+    if (d < p.radius && facing(dx, dz, d)) {
+      consider({ type: 'pickup', obj: p, label: (p.kind === 'note' ? 'خواندن ' : 'برداشتن ') + p.name, key: 'تعامل' }, d + 0.2);
+    }
+  }
+  // doors
+  for (const d of world.doors) {
+    if (d.amount > 0.5) continue;
+    const dx = d.wx - px, dz = d.wz - pz, dist = Math.hypot(dx, dz);
+    if (dist > 2.3 || !facing(dx, dz, dist)) continue;
+    if (d.isExit) {
+      if (d.locked) consider({ type: 'door', obj: d, label: hasKey('masterKey') ? 'باز کردن درِ اصلی (نگه دار)' : 'درِ اصلی قفل است — کلید اصلی لازم است', key: hasKey('masterKey') ? 'نگه دار' : 'قفل' }, dist);
+    } else if (d.locked) {
+      consider({ type: 'door', obj: d, label: hasKey(d.lock) ? 'باز کردن درِ ' + d.label + ' با ' + KEY_NAMES[d.lock] : 'درِ ' + d.label + ' قفل است — ' + KEY_NAMES[d.lock] + ' لازم است', key: hasKey(d.lock) ? 'تعامل' : 'قفل' }, dist);
+    } else {
+      consider({ type: 'door', obj: d, label: 'باز کردن درِ ' + d.label, key: 'تعامل' }, dist);
+    }
+  }
+  // fuse box
+  {
+    const f = world.fuseBox, dx = f.pos.x - px, dz = f.pos.z - pz, dist = Math.hypot(dx, dz);
+    if (dist < f.radius && facing(dx, dz, dist) && !world.fuseInstalled && (objIndex <= 1 || hasKey('fuse'))) {
+      consider({ type: 'fusebox', label: hasKey('fuse') ? 'نصب فیوز در جعبهٔ برق' : 'جعبهٔ برق — فیوز لازم است', key: hasKey('fuse') ? 'تعامل' : 'قفل' }, dist + 0.1);
+    }
+  }
+  // hiding spots
+  for (const h of world.hideSpots) {
+    const dx = h.pos.x - px, dz = h.pos.z - pz, dist = Math.hypot(dx, dz);
+    if (dist < h.radius && facing(dx, dz, dist)) consider({ type: 'hide', obj: h, label: 'پنهان شدن (' + h.label + ')', key: 'تعامل' }, dist + 0.8);
+  }
+  return best;
+}
+
+function onInteract(down) {
+  interactHeld = down;
+  if (!down) { if (holdTarget && holdT < 2)
