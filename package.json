@@ -1,0 +1,18 @@
+{
+  "name": "shadows-of-the-manor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "سایه‌های سرا — Shadows of the Manor. First-person 3D horror game (Three.js) for the web and Android.",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "python3 -m http.server 3000 --directory dist --bind 0.0.0.0"
+  },
+  "dependencies": {
+    "@fontsource/vazirmatn": "5.0.20",
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0",
+    "sharp": "0.33.5"
+  }
+}
