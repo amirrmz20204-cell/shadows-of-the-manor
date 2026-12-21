@@ -13,7 +13,7 @@ export function buildWorldC(ctx) {
     const dw = door.width, hingeX = door.wx - (door.axis === 'h' ? dw / 2 : 0), hingeZ = door.wz - (door.axis === 'v' ? dw / 2 : 0);
     const hinge = new THREE.Group();
     hinge.position.set(hingeX, 0, hingeZ);
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(dw - 0.04, DOOR_H, WALL_T * 0.85), M.woodDark);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(dw - 0.04, DOOR_H, WALL_T * 0.85), M.door);
     leaf.position.set(door.axis === 'h' ? dw / 2 : 0, DOOR_H / 2, door.axis === 'v' ? dw / 2 : 0);
     leaf.castShadow = true; leaf.receiveShadow = true;
     hinge.add(leaf);
