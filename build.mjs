@@ -17,7 +17,7 @@ fs.mkdirSync(path.join(dist, 'tex'), { recursive: true });
 fs.mkdirSync(path.join(dist, 'fonts'), { recursive: true });
 fs.mkdirSync(path.join(dist, 'js'), { recursive: true });
 
-// Copy AI-generated textures bundled in src/tex (webp/jpg). No network fetch.
+// Copy original artwork textures bundled in src/tex (webp/jpg). No network fetch.
 function copyTextures() {
   const srcTex = path.join(SRC, 'tex');
   const out = path.join(dist, 'tex');
@@ -36,7 +36,7 @@ function copyTextures() {
     }
   }
   fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest));
-  log('textures:', manifest.map((m) => m.name).join(', ') || '(none, procedural fallback)');
+  log('textures: embedded in src/tex/texdata.js (binaries not shipped); procedural fallbacks available');
   return manifest;
 }
 
@@ -77,6 +77,16 @@ async function bundle() {
     const code = partFiles.map((f) => fs.readFileSync(path.join(jsDir, f), 'utf8')).join('');
     fs.writeFileSync(path.join(jsDir, 'main.js'), code, 'utf8');
     log('reconstructed main.js from', partFiles.length, 'chunks');
+  }
+  // Reconstruct texdata.js from committed chunks if present.
+  const texDir = path.join(SRC, 'tex');
+  const texPartFiles = fs.readdirSync(texDir)
+    .filter((f) => /^texdata\.part\d+\.js$/.test(f))
+    .sort();
+  if (texPartFiles.length) {
+    const code = texPartFiles.map((f) => fs.readFileSync(path.join(texDir, f), 'utf8')).join('');
+    fs.writeFileSync(path.join(texDir, 'texdata.js'), code, 'utf8');
+    log('reconstructed texdata.js from', texPartFiles.length, 'chunks');
   }
   await esbuild.build({
     entryPoints: [path.join(SRC, 'js', 'main.js')],
