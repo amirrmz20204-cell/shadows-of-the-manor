@@ -128,6 +128,8 @@ export class Monster {
     if (this.state === 'dormant') return;
     this.time += dt;
     const w = this.world, g = this.group;
+    const diff = info.difficulty || 'medium';
+    const diffMult = diff === 'easy' ? 0.7 : diff === 'hard' ? 1.35 : 1;
     const dx = P.x - this.x, dz = P.z - this.z;
     const dist = (this.dist = Math.hypot(dx, dz));
     const toPlayerYaw = Math.atan2(-dx, -dz);
@@ -135,7 +137,7 @@ export class Monster {
     // ---- perception ----
     let sees = false;
     if (!info.hidden && this.state !== 'stun') {
-      const range = info.crouch ? 8.5 : 15.5;
+      const range = (info.crouch ? 8.5 : 15.5) * diffMult;
       const fov = this.state === 'chase' ? 1.45 : 1.0;
       if (dist < range && (dist < 2.2 || Math.abs(angDiff(toPlayerYaw, this.yaw)) < fov) && w.losClear(this.x, this.z, P.x, P.z)) sees = true;
     }
@@ -153,7 +155,7 @@ export class Monster {
       } else if (this.state === 'chase') {
         // keep pushing toward where the player was last seen
         if (Math.hypot(this.lastSeen.x - this.x, this.lastSeen.z - this.z) < 1.1) {
-          this.state = 'search'; this.searchT = 7; this.lookT = 0; this.path = []; this.chaseT = 0;
+          this.state = 'search'; this.searchT = 7 * (diff === 'easy' ? 0.6 : diff === 'hard' ? 1.4 : 1); this.lookT = 0; this.path = []; this.chaseT = 0;
         }
       }
     }
@@ -205,14 +207,14 @@ export class Monster {
         this.yaw += angDiff(info.camYaw + Math.PI, this.yaw) * Math.min(1, dt * 4); // turns away from the beam
         if (this.stunT <= 0) {
           this.state = sees || dist < 9 ? 'chase' : 'search';
-          if (this.state === 'search') { this.searchT = 5; }
+          if (this.state === 'search') { this.searchT = 5 * (diff === 'easy' ? 0.6 : diff === 'hard' ? 1.4 : 1); }
           this.lastSeen = { x: P.x, z: P.z }; this.path = [];
         }
         break;
       }
       case 'chase': {
         this._setTarget(P.x, P.z);
-        speed = 3.35 * (info.beamOn ? 0.6 : 1) * (this.enraged ? 1.1 : 1);
+        speed = 3.35 * diffMult * (info.beamOn ? 0.6 : 1) * (this.enraged ? 1.1 : 1);
         break;
       }
       case 'search': {
