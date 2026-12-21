@@ -1,0 +1,180 @@
+th.acos(clamp((fx * dx + fz * dz) / d, -1, 1));
+      if (ang < 0.34 && world.losClear(player.x, player.z, monster.x, monster.z)) beamOn = true;
+    }
+  }
+  player.beamOn = beamOn;
+
+  // monster
+  if (monsterAwake) {
+    monster.update(dt, { x: player.x, z: player.z }, {
+      camYaw: player.yaw, eyeY: player.eyeY, hidden: player.hidden, crouch: player.crouch, beamOn, lightOn: player.lightOn,
+    });
+    if (state !== 'playing') return; // attack started
+    // hidden players get found if the monster saw them hide
+    if (hiddenSpot && hideKnown && monster.dist < 1.9) {
+      monster.state = 'attack'; monster.attackT = 0; monster.mouth.visible = true;
+      audio.scream(); onMonsterAttack();
+      return;
+    }
+    if (monster.state === 'chase' && !wasChasing) { runStats.chased++; wasChasing = true; vibrate(50); }
+    if (monster.state !== 'chase' && monster.state !== 'search') wasChasing = false;
+    if (monster.state === 'stun' && !wasStunned) { wasStunned = true; showMsg('نور او را عقب راند! حالا وقت فرار است.', 'good', 3600); }
+    if (monster.state !== 'stun') wasStunned = false;
+  }
+  // apparition
+  if (monster.ghost && monster.ghost.visible) {
+    monster.ghostT -= dt;
+    monster.ghost.position.y = 1.55 + Math.sin(gameTime * 2.2) * 0.06;
+    if (monster.ghostT <= 0) monster.ghost.visible = false;
+  }
+
+  // fear: drives heartbeat, vignette pulse and red edges
+  let targetFear = 0;
+  if (monsterAwake) {
+    const d = monster.dist;
+    targetFear = clamp(1 - d / 17, 0, 1);
+    if (monster.state === 'chase' || monster.state === 'attack') targetFear = clamp(targetFear * 1.15 + 0.25, 0, 1);
+    else targetFear *= 0.75;
+    if (monster.state === 'stun') targetFear *= 0.5;
+  }
+  if (monster.ghost && monster.ghost.visible) targetFear = Math.max(targetFear, 0.65);
+  fear += (targetFear - fear) * Math.min(1, dt * 2.2);
+  fearEl.style.opacity = (fear * 0.55).toFixed(3);
+
+  // torch flicker when the monster is near
+  const near = monsterAwake && monster.dist < 9 ? (1 - monster.dist / 9) : 0;
+  const flick = 1 - near * 0.3 * (0.5 + 0.5 * Math.sin(gameTime * 43 + Math.sin(gameTime * 7) * 3));
+  updateTorchFx(player.torchLevel * flick);
+
+  audio.update(dt, { x: player.x, y: player.eyeY, z: player.z, yaw: player.yaw, fear: Math.max(fear, player.hidden && monsterAwake ? 0.4 : 0), chase: monsterAwake && monster.state === 'chase' ? 1 : 0 });
+  updateHud(dt);
+}
+
+function onMonsterAttack() {
+  if (state !== 'playing') return;
+  state = 'jumpscare'; jsT = 0;
+  player.unlockPointer();
+  touchEl.classList.add('hidden'); hud.classList.add('hidden');
+  flashEl.classList.add('red'); flashEl.style.opacity = 0.25;
+  vibrate([120, 40, 200]);
+}
+
+function stepJumpscare(dt) {
+  jsT += dt;
+  monster.update(dt, { x: player.x, z: player.z }, { camYaw: player.yaw, eyeY: player.eyeY, hidden: false, crouch: false, beamOn: false, lightOn: false });
+  const s = Math.sin(jsT * 58) * 0.028 * Math.max(0, 1 - jsT);
+  camera.position.x += s; camera.position.y += Math.cos(jsT * 47) * 0.02 * Math.max(0, 1 - jsT);
+  camera.rotation.z = Math.sin(jsT * 51) * 0.05 * Math.max(0, 1 - jsT);
+  updateTorchFx(0.75 + 0.25 * Math.sin(jsT * 50));
+  camera.rotation.y = player.yaw + Math.sin(jsT * 23) * 0.03; camera.rotation.x = player.pitch * 0.3 + Math.sin(jsT * 17) * 0.03;
+  flashEl.style.opacity = (0.16 + 0.14 * Math.sin(jsT * 30)).toFixed(2);
+  fearEl.style.opacity = 0.75;
+  if (jsT > 1.45) { flashEl.classList.remove('red'); fearEl.style.opacity = 0; die(); }
+}
+
+function stepWinning(dt) {
+  winT += dt;
+  world.update(dt);
+  camera.position.set(player.x + Math.sin(player.yaw) * 0.3 * Math.min(1, winT), player.eyeY, player.z + Math.cos(player.yaw) * 0.3 * Math.min(1, winT));
+  camera.rotation.y = player.yaw; camera.rotation.x = player.pitch;
+  if (winT > 1.0) win();
+}
+
+function stepMenu(dt) {
+  world.update(dt);
+  updateLightning(dt);
+  const t = performance.now() / 1000;
+  // slow, uneasy camera in the foyer
+  camera.position.set(24.3 + Math.sin(t * 0.11) * 0.9, 1.72 + Math.sin(t * 0.3) * 0.03, 29.6 + Math.cos(t * 0.09) * 0.5);
+  camera.rotation.set(-0.03 + Math.sin(t * 0.17) * 0.025, 0.12 + Math.sin(t * 0.13) * 0.55, 0);
+  updateTorchFx(0);
+}
+
+function updateHud() {
+  el.battery.style.width = player.battery.toFixed(0) + '%';
+  el.battery.classList.toggle('low', player.battery < 15);
+  el.stamina.style.width = player.stamina.toFixed(0) + '%';
+  el.stamina.classList.toggle('tired', player.stamina < 15);
+  el.hold.classList.toggle('hidden', !holdTarget);
+  el.btnTorch.classList.toggle('on', player.lightOn);
+  el.btnRun.classList.toggle('on', player.runToggle);
+  el.btnCrouch.classList.toggle('on', player.crouch);
+  el.btnUse.classList.toggle('on', !!hiddenSpot);
+  el.btnUse.textContent = hiddenSpot ? 'بیرون' : 'تعامل';
+}
+
+// ---------------------------------------------------------------------------
+// Render & loop
+// ---------------------------------------------------------------------------
+let last = performance.now(), menuRenderAt = 0;
+function render(dt) {
+  if (gradePass) {
+    gradePass.uniforms.uTime.value = performance.now() / 1000;
+    gradePass.uniforms.uFear.value = state === 'jumpscare' ? 1 : fear;
+  }
+  if (composer) composer.render(dt); else renderer.render(scene, camera);
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (document.hidden) { last = now; return; }
+  let dt = (now - last) / 1000; last = now;
+  if (!(dt > 0)) dt = 0.016;
+  dt = Math.min(dt, 0.05);
+
+  if (state === 'playing') { stepGame(dt); }
+  else if (state === 'jumpscare') { stepJumpscare(dt); }
+  else if (state === 'winning') { stepWinning(dt); }
+  else if (state === 'menu' || state === 'boot') {
+    if (!world) return; // still booting
+    if (now - menuRenderAt < 32) return; // menu backdrop at ~30 fps to save battery
+    menuRenderAt = now; stepMenu(dt);
+  }
+  if (state === 'paused' || state === 'dead' || state === 'won') {
+    // keep the last frame on screen; no rendering needed
+    return;
+  }
+  render(state === 'playing' ? dt : dt);
+
+  // adaptive quality: step down when the frame rate is too low for a while
+  if (state === 'playing') {
+    warmup -= dt;
+    fpsAcc += dt; fpsFrames++;
+    if (fpsAcc >= 1.6) {
+      const fps = fpsFrames / fpsAcc; fpsAcc = 0; fpsFrames = 0;
+      if (warmup <= 0) {
+        if (fps < 27) fpsStrikes += fps < 15 ? 2 : 1; else fpsStrikes = Math.max(0, fpsStrikes - 1);
+        if (fpsStrikes >= 2 && tierName !== 'low') {
+          const next = tierName === 'high' ? 'medium' : 'low';
+          fpsStrikes = 0; warmup = 1.8;
+          autoTier = next;
+          if (settings.quality === 'auto' || next === 'low') { applyTier(next, true); showMsg('برای روان ماندن بازی، کیفیت گرافیک یک پله کاهش یافت.', '', 3200); }
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Quality tiers
+// ---------------------------------------------------------------------------
+function applyTier(name, isAuto = false) {
+  tierName = name; tier = TIERS[name];
+  const vw = W(), vh = H();
+  const cap = Math.max(0.75, Math.sqrt(MAX_PIXELS / Math.max(1, vw * vh)));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, tier.dpr, cap));
+  renderer.setSize(vw, vh, false);
+  if (torch.light) {
+    torch.light.shadow.mapSize.set(tier.shadow, tier.shadow);
+    if (torch.light.shadow.map) { torch.light.shadow.map.dispose(); torch.light.shadow.map = null; }
+  }
+  if (world) {
+    world.lights.forEach((L) => { L.light.visible = L.tier <= tier.lights; });
+    if (scene.fog) scene.fog.density = tier.fog;
+  }
+  if (scene) scene.environment = tier.env ? envTex : null;
+  // extra flashlight effects are hidden on the lowest tier (the light itself stays)
+  for (const m of [torch.beam, torch.body, torch.lensGlow, torch.lens]) if (m) m.visible = !!tier.beam;
+  grainEl.style.display = 'block';
+  makeComposer(tier);
+  document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.q === (isAuto ? settings.quality
