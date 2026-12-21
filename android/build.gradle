@@ -1,0 +1,4 @@
+// Root Gradle build for the Android wrapper of «سایه‌های سرا».
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

@@ -1,0 +1,139 @@
+name: Build, Publish & Release APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CREDITS.md'
+      - 'LICENSE'
+      - '.gitignore'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  web:
+    name: Build web bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build site (fetches CC0 textures from Poly Haven with curl)
+        run: npm run build
+
+      - name: List build output
+        run: ls -la dist dist/tex dist/js dist/fonts
+
+      - uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Upload web build for the APK job
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+          retention-days: 30
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: web
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  apk:
+    name: Build Android APK
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download web build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: android/app/src/main/assets/www
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Generate throwaway signing keystore
+        working-directory: android
+        run: |
+          rm -f keystore.jks
+          keytool -genkeypair -keystore keystore.jks -alias manor -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass shadows2026 -keypass shadows2026 \
+            -dname "CN=Shadows of the Manor, OU=Freebuff, O=Amir, L=Tehran, C=IR"
+          {
+            echo "KEYSTORE_PATH=$PWD/keystore.jks"
+            echo "KEYSTORE_PASSWORD=shadows2026"
+            echo "KEY_ALIAS=manor"
+            echo "KEY_PASSWORD=shadows2026"
+          } >> "$GITHUB_ENV"
+
+      - name: Assemble release APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace assembleRelease
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          ls -la android/app/build/outputs/apk/release/
+          cp android/app/build/outputs/apk/release/app-release.apk out/shadows-of-the-manor.apk
+          ls -la out
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadows-of-the-manor-apk
+          path: out/shadows-of-the-manor.apk
+          retention-days: 90
+
+      - name: Publish GitHub Release (APK download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: "سایه‌های سرا — Shadows of the Manor 1.0.0"
+          body: |
+            ## سایه‌های سرا — Shadows of the Manor 1.0.0
+
+            بازی ترسناک اول‌شخص سه‌بعدی برای مرورگر گوشی و رایانه.
+
+            **نصب روی اندروید:** فایل `shadows-of-the-manor.apk` را دانلود کن. اگر اندروید هشدار «نصب از منبع ناشناس» داد، اجازه بده و نصب کن.
+            **نسخهٔ مرورگری:** https://amirrmz20204-cell.github.io/shadows-of-the-manor/
+
+            **کنترل‌ها:** نیمهٔ چپ صفحه جوی‌استیک حرکت، کشیدن انگشت روی صفحه چرخش نگاه، دکمهٔ «تعامل» برای برداشتن کلید و باز کردن درها و پنهان شدن. در رایانه: WASD، ماوس، E، F، Shift، C.
+
+            این APK با یک کلید امضای موقت در GitHub Actions امضا شده است.
+          files: out/shadows-of-the-manor.apk
+          fail_on_unmatched_files: true
