@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { tex, normalOf, makePaintingTexture } from './textures.js';
+import { buildWorldB } from './world_b.js';
 
 export const CELL = 3.0;
 export const WALL_H = 3.25;
@@ -113,7 +114,7 @@ class Builder {
 }
 
 // A placer rotates local furniture coordinates by a multiple of 90° around Y.
-class Placer {
+export class Placer {
   constructor(B, cx, cz, rot = 0, mats) { this.B = B; this.cx = cx; this.cz = cz; this.rot = rot; this.c = Math.cos(rot); this.s = Math.sin(rot); this.mats = mats; }
   w(lx, lz) { return [this.cx + lx * this.c + lz * this.s, this.cz - lx * this.s + lz * this.c]; }
   box(w, h, d, mat, lx, ly, lz, uv = 0, ry = 0) { const [x, z] = this.w(lx, lz); this.B.box(w, h, d, mat, x, ly, z, this.rot + ry, uv); }
@@ -171,13 +172,13 @@ export function createMaterials() {
 // ---------------------------------------------------------------------------
 // Generic furniture (all placed through a Placer; local -z is the "front")
 // ---------------------------------------------------------------------------
-function chair(P, mat = P.mats.wood, seat = P.mats.chairSeat) {
+export function chair(P, mat = P.mats.wood, seat = P.mats.chairSeat) {
   P.box(0.46, 0.06, 0.46, seat, 0, 0.46, 0);
   P.box(0.46, 0.62, 0.06, mat, 0, 0.82, 0.21);
   for (const sx of [-0.2, 0.2]) { P.box(0.05, 0.46, 0.05, mat, sx, 0.23, -0.2); P.box(0.05, 0.95, 0.05, mat, sx, 0.475, 0.21); }
   P.col(-0.25, -0.25, 0.25, 0.28, 'chair');
 }
-function armchair(P, fabric = P.mats.fabric) {
+export function armchair(P, fabric = P.mats.fabric) {
   P.box(0.86, 0.34, 0.82, fabric, 0, 0.26, 0);
   P.box(0.86, 0.72, 0.2, fabric, 0, 0.72, 0.33);
   P.box(0.16, 0.62, 0.8, fabric, -0.42, 0.52, 0.02);
@@ -186,12 +187,12 @@ function armchair(P, fabric = P.mats.fabric) {
   for (const sx of [-0.36, 0.36]) for (const sz of [-0.32, 0.32]) P.box(0.08, 0.12, 0.08, P.mats.woodDark, sx, 0.06, sz);
   P.col(-0.5, -0.44, 0.5, 0.46, 'armchair');
 }
-function table(P, w, d, h = 0.78, mat = P.mats.wood) {
+export function table(P, w, d, h = 0.78, mat = P.mats.wood) {
   P.box(w, 0.07, d, mat, 0, h, 0, 1.2);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) P.box(0.09, h, 0.09, mat, sx * (w / 2 - 0.1), h / 2, sz * (d / 2 - 0.1));
   P.col(-w / 2, -d / 2, w / 2, d / 2, 'table');
 }
-function wardrobe(P, mats = P.mats) {
+export function wardrobe(P, mats = P.mats) {
   P.box(1.5, 2.25, 0.62, mats.wood, 0, 1.125, 0, 1.4);
   P.box(1.62, 0.14, 0.7, mats.woodDark, 0, 2.32, 0);
   P.box(0.68, 1.95, 0.04, mats.trim, -0.36, 1.12, -0.32, 1.0);
@@ -200,20 +201,20 @@ function wardrobe(P, mats = P.mats) {
   P.box(0.03, 0.2, 0.05, mats.gold, 0.06, 1.12, -0.36);
   P.col(-0.78, -0.36, 0.78, 0.36, 'wardrobe');
 }
-function bookshelf(P, w, h = 2.95, mats = P.mats) {
+export function bookshelf(P, w, h = 2.95, mats = P.mats) {
   P.box(w, h, 0.36, mats.woodDark, 0, h / 2, 0);
   P.box(w - 0.16, 0.1, 0.4, mats.wood, 0, h + 0.02, 0);
   P.vplane(w - 0.14, h - 0.2, mats.books, 0, h / 2, -0.185);
   P.col(-w / 2, -0.2, w / 2, 0.2, 'bookshelf');
 }
-function painting(P, w, h, mat, y = 1.7, frame = P.mats.woodDark) {
+export function painting(P, w, h, mat, y = 1.7, frame = P.mats.woodDark) {
   P.vplane(w, h, mat, 0, y, -0.042);
   P.box(w + 0.12, 0.07, 0.06, frame, 0, y + h / 2 + 0.035, -0.03);
   P.box(w + 0.12, 0.07, 0.06, frame, 0, y - h / 2 - 0.035, -0.03);
   P.box(0.07, h + 0.07, 0.06, frame, -(w / 2 + 0.035), y, -0.03);
   P.box(0.07, h + 0.07, 0.06, frame, w / 2 + 0.035, y, -0.03);
 }
-function windowFrame(P, w, h, y = 1.65, mats = P.mats) {
+export function windowFrame(P, w, h, y = 1.65, mats = P.mats) {
   P.vplane(w, h, mats.glass, 0, y, -0.025);
   P.box(w + 0.16, 0.1, 0.1, mats.trim, 0, y + h / 2 + 0.05, -0.05);
   P.box(w + 0.22, 0.09, 0.16, mats.trim, 0, y - h / 2 - 0.045, -0.07);
@@ -226,24 +227,24 @@ function windowFrame(P, w, h, y = 1.65, mats = P.mats) {
   P.box(0.28, h + 0.5, 0.1, mats.fabric, w / 2 + 0.2, y - 0.05, -0.13);
   P.box(w + 0.9, 0.05, 0.05, mats.woodDark, 0, y + h / 2 + 0.3, -0.13);
 }
-function sconce(P, mats = P.mats) {
+export function sconce(P, mats = P.mats) {
   P.box(0.1, 0.22, 0.05, mats.metal, 0, 1.95, -0.04);
   P.box(0.05, 0.05, 0.16, mats.metal, 0, 1.9, -0.12);
   P.cyl(0.11, 0.07, 0.16, mats.metal, 0, 1.98, -0.2, 8);
   P.sphere(0.05, mats.flame, 0, 2.02, -0.2, 1, 1.3, 1, 8);
 }
-function candle(P, lx, ly, lz, h = 0.22, mats = P.mats) {
+export function candle(P, lx, ly, lz, h = 0.22, mats = P.mats) {
   P.cyl(0.025, 0.03, h, mats.paper, lx, ly + h / 2, lz, 7);
   P.sphere(0.028, mats.flame, lx, ly + h + 0.04, lz, 1, 1.7, 1, 7);
 }
-function floorLamp(P, mats = P.mats, lit = true) {
+export function floorLamp(P, mats = P.mats, lit = true) {
   P.cyl(0.16, 0.2, 0.04, mats.metal, 0, 0.02, 0);
   P.cyl(0.025, 0.03, 1.5, mats.metal, 0, 0.78, 0);
   P.cyl(0.16, 0.24, 0.3, mats.fabric, 0, 1.66, 0, 10);
   if (lit) P.sphere(0.07, mats.flame, 0, 1.56, 0);
   P.col(-0.2, -0.2, 0.2, 0.2, 'lamp');
 }
-function grandfatherClock(P, mats = P.mats) {
+export function grandfatherClock(P, mats = P.mats) {
   P.box(0.56, 0.42, 0.36, mats.woodDark, 0, 0.21, 0);
   P.box(0.42, 1.2, 0.3, mats.wood, 0, 1.02, 0, 1.2);
   P.box(0.56, 0.62, 0.36, mats.woodDark, 0, 1.95, 0);
@@ -253,7 +254,7 @@ function grandfatherClock(P, mats = P.mats) {
   P.box(0.025, 0.1, 0.02, mats.black, -0.045, 1.98, -0.2);
   P.col(-0.3, -0.2, 0.3, 0.2, 'clock');
 }
-function rug(P, w, d, mat = P.mats.carpet) { P.plane(w, d, mat, 0, 0.015, 0, 3); }
+export function rug(P, w, d, mat = P.mats.carpet) { P.plane(w, d, mat, 0, 0.015, 0, 3); }
 function sinkCabinet(P, mats = P.mats) { /* reserved */ }
 
 // ---------------------------------------------------------------------------
@@ -505,3 +506,22 @@ export function buildWorld(scene, quality = 'high') {
     chair(P, M.wood);
     B.box(0.9, 0.02, 0.6, M.paper, 17.3, 0.03, z + 0.45, 0.4);
   }
+
+  return buildWorldB({ scene, M, B, R, doors, doorByKey, pickups, hideSpots, animated, addLight, addPickup, addHide, lights, grid, edgeWall, wallSegs, F });
+}
+
+// Window frames need a wall-offset along the wall; Placer local x runs along the wall.
+export function windowFrameAt(P, w, h, y, offsetAlongX = 0) {
+  // shift the placer target by drawing through a temporary offset placer
+  windowFrame(new OffsetPlacer(P, offsetAlongX), w, h, y, P.mats);
+}
+class OffsetPlacer {
+  constructor(P, along) { this.P = P; this.along = along; const [x, z] = P.w(along, 0); Object.assign(this, { cx: x, cz: z, rot: P.rot, B: P.B, c: P.c, s: P.s, mats: P.mats }); }
+  w(lx, lz) { return this.P.w(this.along + lx, lz); }
+  box(w, h, d, mat, lx, ly, lz, uv = 0, ry = 0) { const [x, z] = this.w(lx, lz); this.B.box(w, h, d, mat, x, ly, z, this.rot + ry, uv); }
+  cyl(rt, rb, h, mat, lx, ly, lz, seg = 10, uv = 0) { const [x, z] = this.w(lx, lz); this.B.cyl(rt, rb, h, mat, x, ly, z, seg, uv); }
+  sphere(r, mat, lx, ly, lz, sx = 1, sy = 1, sz = 1) { const [x, z] = this.w(lx, lz); this.B.sphere(r, mat, x, ly, z, sx, sy, sz); }
+  torus(r, t, mat, lx, ly, lz, rx = 0, ry = 0, rz = 0) { const [x, z] = this.w(lx, lz); this.B.torus(r, t, mat, x, ly, z, rx, this.rot + ry, rz); }
+  vplane(w, h, mat, lx, ly, lz) { const [x, z] = this.w(lx, lz); this.B.plane(w, h, mat, x, ly, z, this.rot, 0, true); }
+  col() {}
+}
