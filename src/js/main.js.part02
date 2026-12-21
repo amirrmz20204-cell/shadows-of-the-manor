@@ -1,4 +1,44 @@
-lse, apparitionDone = false;
+p;
+  renderer.autoClear = true;
+}
+
+function makeComposer(t) {
+  disposComposer();
+  if (!t.grade) return;
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  if (t.bloom) {
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(W(), H()), 0.34, 0.55, 0.86);
+    composer.addPass(bloomPass);
+  }
+  gradePass = new ShaderPass(GradeShader);
+  composer.addPass(gradePass);
+  composer.addPass(new OutputPass());
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(W(), H());
+}
+function disposComposer() {
+  if (!composer) return;
+  for (const p of composer.passes) if (p.dispose) p.dispose();
+  if (composer.renderTarget1) composer.renderTarget1.dispose();
+  if (composer.renderTarget2) composer.renderTarget2.dispose();
+  composer = null; gradePass = null; bloomPass = null;
+}
+
+function buildTorch() { torch = buildTorchRig(camera, tier, tier.shadow); }
+function updateTorchFx(level) { applyTorchFx(torch, tier, level); }
+function updateLightning(dt, force = false) { if (weather) weather.update(dt, force); }
+
+// ---------------------------------------------------------------------------
+// Game state
+// ---------------------------------------------------------------------------
+let state = 'boot';
+let gameTime = 0, runStats = { batteries: 0, hides: 0, chased: 0 };
+let objIndex = 0, inv = new Set();
+let hiddenSpot = null, hideBlend = 0, hideKnown = false;
+let holdT = 0, holdTarget = null, holdStart = 0, interactHeld = false;
+let jsT = 0, winT = 0, currentInteract = null, pausedFrom = 'playing';
+let monsterAwake = false, apparitionDone = false;
 let seenRooms = new Set(), currentRoom = null;
 let fear = 0, wasChasing = false, wasStunned = false, lowBattMsg = false;
 const OBJ = [
@@ -115,61 +155,16 @@ function win() {
   el.endingStats.innerHTML = `زمان فرار: <b>${fa(Math.floor(gameTime / 60))}:${fa(String(Math.floor(gameTime % 60)).padStart(2, '0'))}</b><br>بار پنهان شدی: <b>${fa(runStats.hides)}</b> &nbsp;•&nbsp; باتری‌های برداشته‌شده: <b>${fa(runStats.batteries)}</b>`;
   showScreen('screen-ending');
   flashEl.style.opacity = 0;
+  // save progress / unlock next level
+  if (!progress.unlocked.includes(1)) progress.unlocked.push(1);
+  progress.best[0] = Math.min(progress.best[0] || Infinity, gameTime);
+  progress.items = runStats ? (progress.items || []) : progress.items;
+  saveProgress();
 }
-
-// ---------------------------------------------------------------------------
-// Interaction
-// ---------------------------------------------------------------------------
-function hasKey(id) { return inv.has(id); }
-function emitNoise(x, z, radius) { if (monsterAwake) monster.hear(x, z, radius); }
-
-function facing(dx, dz, dist) {
-  if (dist < 0.9) return true;
-  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
-  return (fx * dx + fz * dz) / dist > 0.2;
-}
-
-function findInteraction() {
-  if (hiddenSpot) return { type: 'unhide', label: 'بیرون آمدن از ' + hiddenSpot.label, key: 'تعامل' };
-  const px = player.x, pz = player.z;
-  let best = null;
-  const consider = (o, dist) => { if (!best || dist < best.dist) best = { ...o, dist }; };
-  // pickups
-  for (const p of world.pickups) {
-    if (p.taken) continue;
-    const dx = p.pos.x - px, dz = p.pos.z - pz, d = Math.hypot(dx, dz);
-    if (d < p.radius && facing(dx, dz, d)) {
-      consider({ type: 'pickup', obj: p, label: (p.kind === 'note' ? 'خواندن ' : 'برداشتن ') + p.name, key: 'تعامل' }, d + 0.2);
-    }
-  }
-  // doors
-  for (const d of world.doors) {
-    if (d.amount > 0.5) continue;
-    const dx = d.wx - px, dz = d.wz - pz, dist = Math.hypot(dx, dz);
-    if (dist > 2.3 || !facing(dx, dz, dist)) continue;
-    if (d.isExit) {
-      if (d.locked) consider({ type: 'door', obj: d, label: hasKey('masterKey') ? 'باز کردن درِ اصلی (نگه دار)' : 'درِ اصلی قفل است — کلید اصلی لازم است', key: hasKey('masterKey') ? 'نگه دار' : 'قفل' }, dist);
-    } else if (d.locked) {
-      consider({ type: 'door', obj: d, label: hasKey(d.lock) ? 'باز کردن درِ ' + d.label + ' با ' + KEY_NAMES[d.lock] : 'درِ ' + d.label + ' قفل است — ' + KEY_NAMES[d.lock] + ' لازم است', key: hasKey(d.lock) ? 'تعامل' : 'قفل' }, dist);
-    } else {
-      consider({ type: 'door', obj: d, label: 'باز کردن درِ ' + d.label, key: 'تعامل' }, dist);
-    }
-  }
-  // fuse box
-  {
-    const f = world.fuseBox, dx = f.pos.x - px, dz = f.pos.z - pz, dist = Math.hypot(dx, dz);
-    if (dist < f.radius && facing(dx, dz, dist) && !world.fuseInstalled && (objIndex <= 1 || hasKey('fuse'))) {
-      consider({ type: 'fusebox', label: hasKey('fuse') ? 'نصب فیوز در جعبهٔ برق' : 'جعبهٔ برق — فیوز لازم است', key: hasKey('fuse') ? 'تعامل' : 'قفل' }, dist + 0.1);
-    }
-  }
-  // hiding spots
-  for (const h of world.hideSpots) {
-    const dx = h.pos.x - px, dz = h.pos.z - pz, dist = Math.hypot(dx, dz);
-    if (dist < h.radius && facing(dx, dz, dist)) consider({ type: 'hide', obj: h, label: 'پنهان شدن (' + h.label + ')', key: 'تعامل' }, dist + 0.8);
-  }
-  return best;
-}
-
-function onInteract(down) {
-  interactHeld = down;
-  if (!down) { if (holdTarget && holdT < 2)
+function renderLevels() {
+  const list = $('levels-list'); if (!list) return;
+  list.innerHTML = '';
+  const levels = [{ title: 'سایه‌های سرا', hint: 'مرحله پیش‌فرض' }];
+  levels.forEach((lv, i) => {
+    const unlocked = progress.unlocked.includes(i);
+    const card = doc
