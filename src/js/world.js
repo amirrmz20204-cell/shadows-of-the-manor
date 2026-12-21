@@ -36,12 +36,17 @@ export const DOOR_DEFS = [
   { id: 'frontDoor', cx: 8, cz: 10, side: 'S', width: 2.0, lock: 'masterKey', isExit: true, label: 'درِ اصلی' },
 ];
 
+// Open archway between the corridor and the foyer (no wall, no door).
 const OPEN_EDGES = new Set([5, 6, 7, 8, 9, 10].map((c) => `h:${c}:7`));
 
+// Moonlit windows drawn on the inner face of outer walls: [edgeKey, offsetAlongWall, width, height]
 const WINDOWS = [
   ['h:2:11', 0, 1.5, 1.9], ['h:11:11', -1.5, 1.5, 1.9], ['h:2:7', 0, 1.4, 1.8], ['h:14:1', 0, 1.3, 1.8],
 ];
 
+// ---------------------------------------------------------------------------
+// Geometry builder: merges static geometry per material into few draw calls.
+// ---------------------------------------------------------------------------
 class Builder {
   constructor() { this.buckets = new Map(); this.colliders = []; }
   push(geo, mat) {
@@ -108,6 +113,7 @@ class Builder {
   }
 }
 
+// A placer rotates local furniture coordinates by a multiple of 90° around Y.
 export class Placer {
   constructor(B, cx, cz, rot = 0, mats) { this.B = B; this.cx = cx; this.cz = cz; this.rot = rot; this.c = Math.cos(rot); this.s = Math.sin(rot); this.mats = mats; }
   w(lx, lz) { return [this.cx + lx * this.c + lz * this.s, this.cz - lx * this.s + lz * this.c]; }
@@ -121,6 +127,9 @@ export class Placer {
   col(x1, z1, x2, z2, tag = '') { const [ax, az] = this.w(x1, z1); const [bx, bz] = this.w(x2, z2); return this.B.collider(ax, az, bx, bz, tag); }
 }
 
+// ---------------------------------------------------------------------------
+// Materials
+// ---------------------------------------------------------------------------
 export function createMaterials() {
   const std = (name, o = {}) => {
     const n = normalOf(name);
@@ -139,14 +148,16 @@ export function createMaterials() {
     carpet: std('carpet', { roughness: 1, color: 0xd8cfc6, envMapIntensity: 0.2 }),
     tilesFloor: std('tiles', { roughness: 0.38, color: 0xa6a197, envMapIntensity: 1.0 }),
     wood: std('wood', { roughness: 0.62, color: 0x9a8168, envMapIntensity: 0.6 }),
+    door: std('door', { roughness: 0.72, color: 0xa08a72, envMapIntensity: 0.6 }),
+    curtain: std('curtain', { roughness: 0.95, color: 0xb8a8a0, envMapIntensity: 0.15 }),
     trim: std('wood', { roughness: 0.66, color: 0x4d3b2b, envMapIntensity: 0.55 }),
-    woodDark: new THREE.MeshStandardMaterial({ color: 0x231710, roughness: 0.62, envMapIntensity: 0.5 }),
+    woodDark: std('wood', { roughness: 0.62, color: 0x231710, envMapIntensity: 0.5 }),
     fabric: std('fabric', { roughness: 0.98, color: 0xc9b8b0, envMapIntensity: 0.15 }),
     fabricGreen: std('fabric', { roughness: 0.98, color: 0x6f8a78, envMapIntensity: 0.15 }),
     chairSeat: std('fabric', { roughness: 0.95, color: 0x8a6f62, envMapIntensity: 0.15 }),
     metal: std('metal', { roughness: 0.34, metalness: 0.85, color: 0xb8bcc4, envMapIntensity: 1.2 }),
-    gold: new THREE.MeshStandardMaterial({ color: 0xc9a24a, roughness: 0.28, metalness: 0.9, emissive: 0x3a2808, emissiveIntensity: 0.5, envMapIntensity: 1.3 }),
-    white: new THREE.MeshStandardMaterial({ color: 0xd9d3c6, roughness: 0.22, envMapIntensity: 0.9 }),
+    gold: std('metal', { roughness: 0.28, metalness: 0.9, color: 0xc9a24a, emissive: 0x3a2808, emissiveIntensity: 0.5, envMapIntensity: 1.3 }),
+    white: std('plaster', { roughness: 0.22, color: 0xd9d3c6, envMapIntensity: 0.9 }),
     stone: std('plaster', { roughness: 0.93, color: 0x554f48 }),
     black: new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 1, envMapIntensity: 0.1 }),
     paper: std('paper', { roughness: 0.95, color: 0xe8dcc0, envMapIntensity: 0.2 }),
@@ -155,12 +166,16 @@ export function createMaterials() {
     ember: new THREE.MeshBasicMaterial({ color: 0xff7a22, fog: false }),
     glass: new THREE.MeshStandardMaterial({ map: tex('glass'), emissive: 0xdfe8ff, emissiveMap: tex('glass'), emissiveIntensity: 0.55, roughness: 0.12, metalness: 0, color: 0x223355, envMapIntensity: 1.0 }),
     shadowGlass: new THREE.MeshStandardMaterial({ color: 0x05070c, roughness: 0.08, metalness: 0.6, emissive: 0x0a1220, emissiveIntensity: 0.4, envMapIntensity: 1.4 }),
+    // soft moonlit haze that sits in every window and spills a little onto the wall
     windowGlow: new THREE.MeshBasicMaterial({ map: makeGlowTexture(), color: 0x6f93e0, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, fog: true }),
   };
   for (let i = 0; i < 4; i++) M['painting' + i] = new THREE.MeshStandardMaterial({ map: makePaintingTexture(i), roughness: 0.7, envMapIntensity: 0.35 });
   return M;
 }
 
+// ---------------------------------------------------------------------------
+// Generic furniture (all placed through a Placer; local -z is the "front")
+// ---------------------------------------------------------------------------
 export function chair(P, mat = P.mats.wood, seat = P.mats.chairSeat) {
   P.box(0.46, 0.06, 0.46, seat, 0, 0.46, 0);
   P.box(0.46, 0.62, 0.06, mat, 0, 0.82, 0.21);
@@ -212,8 +227,9 @@ export function windowFrame(P, w, h, y = 1.65, mats = P.mats) {
   P.box(0.09, h + 0.1, 0.1, mats.trim, w / 2 + 0.045, y, -0.05);
   P.box(0.05, h, 0.06, mats.trim, 0, y, -0.05);
   P.box(w, 0.05, 0.06, mats.trim, 0, y, -0.05);
-  P.box(0.28, h + 0.5, 0.1, mats.fabric, -(w / 2 + 0.2), y - 0.05, -0.13);
-  P.box(0.28, h + 0.5, 0.1, mats.fabric, w / 2 + 0.2, y - 0.05, -0.13);
+  // curtains
+  P.box(0.28, h + 0.5, 0.1, mats.curtain, -(w / 2 + 0.2), y - 0.05, -0.13);
+  P.box(0.28, h + 0.5, 0.1, mats.curtain, w / 2 + 0.2, y - 0.05, -0.13);
   P.box(w + 0.9, 0.05, 0.05, mats.woodDark, 0, y + h / 2 + 0.3, -0.13);
 }
 export function sconce(P, mats = P.mats) {
@@ -246,6 +262,9 @@ export function grandfatherClock(P, mats = P.mats) {
 export function rug(P, w, d, mat = P.mats.carpet) { P.plane(w, d, mat, 0, 0.015, 0, 3); }
 function sinkCabinet(P, mats = P.mats) { /* reserved */ }
 
+// ---------------------------------------------------------------------------
+// World construction
+// ---------------------------------------------------------------------------
 export function buildWorld(scene, quality = 'high') {
   const M = createMaterials();
   const B = new Builder();
@@ -256,6 +275,7 @@ export function buildWorld(scene, quality = 'high') {
   const grid = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
   for (const r of ROOM_DEFS) for (let z = r.z1; z <= r.z2; z++) for (let x = r.x1; x <= r.x2; x++) grid[z][x] = r.id;
 
+  // ---- doors ----
   const doors = [];
   const doorByKey = new Map();
   for (const d of DOOR_DEFS) {
@@ -272,6 +292,7 @@ export function buildWorld(scene, quality = 'high') {
   const wallSegs = [];
   const SIDES = [['N', 0, -1, 'h'], ['S', 0, 1, 'h'], ['W', -1, 0, 'v'], ['E', 1, 0, 'v']];
 
+  // ---- walls, wainscot, door frames, windows ----
   for (let cz = 0; cz < ROWS; cz++) for (let cx = 0; cx < COLS; cx++) {
     const room = grid[cz][cx];
     if (!room) continue;
@@ -304,11 +325,13 @@ export function buildWorld(scene, quality = 'high') {
         place(pw + WALL_T / 2, -(dw / 2 + pw / 2), WALL_H / 2, WALL_H);
         place(pw + WALL_T / 2, dw / 2 + pw / 2, WALL_H / 2, WALL_H);
         place(dw, 0, DOOR_H + (WALL_H - DOOR_H) / 2, WALL_H - DOOR_H);
+        // colliders for the side pieces
         for (const s of [-1, 1]) {
           const c0 = s * (dw / 2 + pw / 2), half = pw / 2 + WALL_T / 2;
           if (hz) B.collider(wx + c0 - half, wz - WALL_T / 2, wx + c0 + half, wz + WALL_T / 2, 'wall');
           else B.collider(wx - WALL_T / 2, wz + c0 - half, wx + WALL_T / 2, wz + c0 + half, 'wall');
         }
+        // wooden frame
         const fm = M.trim, ft = 0.11, fd = WALL_T + 0.1;
         for (const s of [-1, 1]) {
           if (hz) B.box(ft, DOOR_H + 0.06, fd, fm, wx + s * (dw / 2 + ft / 2 - 0.01), (DOOR_H + 0.06) / 2, wz);
@@ -320,6 +343,7 @@ export function buildWorld(scene, quality = 'high') {
         place(CELL + WALL_T, 0, WALL_H / 2, WALL_H);
         if (hz) B.collider(wx - CELL / 2 - WALL_T / 2, wz - WALL_T / 2, wx + CELL / 2 + WALL_T / 2, wz + WALL_T / 2, 'wall');
         else B.collider(wx - WALL_T / 2, wz - CELL / 2 - WALL_T / 2, wx + WALL_T / 2, wz + CELL / 2 + WALL_T / 2, 'wall');
+        // wainscot + chair rail + skirting on the room side
         const off = WALL_T / 2;
         const ox = normal.x * (off + 0.02), oz = normal.z * (off + 0.02);
         if (room !== 'bath' && room !== 'kitchen' && room !== 'corridor') {
@@ -341,25 +365,32 @@ export function buildWorld(scene, quality = 'high') {
     }
   }
 
+  // ---- windows on outer walls ----
   for (const [key, offAlong, w, h] of WINDOWS) {
     const seg = wallSegs.find((s) => s.key === key);
     if (!seg) continue;
     const rot = seg.axis === 'h' ? (seg.nz > 0 ? PI : 0) : (seg.nx > 0 ? -PI / 2 : PI / 2);
+    // local +x runs along the wall; shift the wall offset into local x
     const alongX = seg.axis === 'h' ? 1 : -1;
     const P = new Placer(B, seg.wx + seg.nx * (WALL_T / 2 + 0.03), seg.wz + seg.nz * (WALL_T / 2 + 0.03), rot, M);
     windowFrameAt(P, w, h, 1.65, offAlong * alongX);
   }
 
+  // ---- floors and ceilings ----
   for (const r of Object.values(R)) {
     const fm = r.floor === 'carpet' ? M.carpet : r.floor === 'tiles' ? M.tilesFloor : r.floor === 'parquet' ? M.parquet : M.woodfloor;
     B.box(r.w + 0.2, 0.1, r.d + 0.2, fm, r.cx, -0.05, r.cz, 0, 3);
     B.box(r.w + 0.2, 0.1, r.d + 0.2, M.ceil, r.cx, WALL_H + 0.05, r.cz, 0, 4);
   }
+  // ceiling beams in the foyer and dining room
   for (const id of ['foyer', 'dining']) {
     const r = R[id];
     for (let x = r.x1w + 1.5; x < r.x2w; x += 3) B.box(0.22, 0.24, r.d, M.woodDark, x, WALL_H - 0.12, r.cz);
   }
 
+  // -------------------------------------------------------------------------
+  // Lights (flickering fixtures are tracked and updated every frame)
+  // -------------------------------------------------------------------------
   const lights = [];
   function addLight({ x, y, z, color = 0xffb066, intensity = 14, distance = 11, flicker = 0.25, on = true, tier = 1, fuse = false, speed = 8, base = 0.06 }) {
     const l = new THREE.PointLight(color, 0, distance, 2.0);
@@ -369,8 +400,12 @@ export function buildWorld(scene, quality = 'high') {
     lights.push(L);
     return L;
   }
+  // three.js r170 uses physical light units: scale candela to look right after tone mapping
   const F = 1.0;
 
+  // -------------------------------------------------------------------------
+  // Pickups, hide spots, misc registries
+  // -------------------------------------------------------------------------
   const pickups = [];
   const hideSpots = [];
   const animated = [];
@@ -387,18 +422,22 @@ export function buildWorld(scene, quality = 'high') {
     hideSpots.push({ id, pos: Pw.pt(0, 1.2, -0.72), camPos, camYaw: rot + (rot === 0 ? 0 : 0), exitX: ex, exitZ: ez, exitYaw, label, radius: 2.1 });
   }
 
+  // =========================== FOYER (سرسرا) ===========================
   {
     const r = R.foyer;
+    // grand staircase along the west wall, rising toward +z
     for (let i = 0; i < 10; i++) {
       B.box(2.2, 0.2 + i * 0.19, 0.85, i % 2 ? M.wood : M.carpet, r.x1w + 1.35, (0.2 + i * 0.19) / 2, r.z1w + 1.0 + i * 0.8, 0, 1.5);
     }
-    B.box(2.2, 2.0, 1.6, M.woodDark, r.x1w + 1.35, 1.0, r.z1w + 9.3, 0, 2);
+    B.box(2.2, 2.0, 1.6, M.woodDark, r.x1w + 1.35, 1.0, r.z1w + 9.3, 0, 2); // landing block
     B.box(2.3, 0.14, 0.16, M.woodDark, r.x1w + 1.35, 2.05, r.z1w + 8.45);
     for (let i = 0; i < 4; i++) B.box(0.1, 1.0, 0.1, M.woodDark, r.x1w + 2.45, 0.5 + i * 0.42, r.z1w + 1.2 + i * 1.9);
     B.collider(r.x1w + 0.2, r.z1w + 0.5, r.x1w + 2.5, r.z1w + 10.2, 'stairs');
+    // velvet rope at the foot of the stairs
     B.cyl(0.05, 0.07, 0.95, M.gold, r.x1w + 2.75, 0.48, r.z1w + 0.7, 8);
     B.cyl(0.05, 0.07, 0.95, M.gold, r.x1w + 1.35, 0.48, r.z1w + 0.65, 8);
     B.cyl(0.025, 0.025, 1.45, M.fabric, r.x1w + 2.05, 0.85, r.z1w + 0.66, 8, 0, 0, PI / 2);
+    // chandelier
     const cx = r.cx, cz = r.cz;
     B.cyl(0.03, 0.03, 0.55, M.metal, cx, WALL_H - 0.28, cz - 0.5, 8);
     B.torus(0.62, 0.035, M.gold, cx, 2.62, cz - 0.5, PI / 2, 0, 0, 8, 20);
@@ -409,50 +448,65 @@ export function buildWorld(scene, quality = 'high') {
       B.sphere(0.035, M.flame, cx + Math.cos(a) * 0.62, 2.9, cz - 0.5 + Math.sin(a) * 0.62, 1, 1.8, 1, 7);
     }
     addLight({ x: cx, y: 2.45, z: cz - 0.5, color: 0xffb46a, intensity: 46 * F, distance: 16, flicker: 0.2, speed: 5, tier: 1 });
+    // rug
     B.plane(4.6, 3.4, M.carpet, cx + 0.2, 0.016, r.z2w - 2.2, 0, 3);
+    // console table + candelabra + note against the east wall
     let P = new Placer(B, r.x2w - 0.55, r.z1w + 3.2, PI / 2, M);
     table(P, 1.7, 0.5, 0.86);
     candle(P, -0.55, 0.895, 0, 0.26); candle(P, -0.42, 0.895, 0, 0.2); candle(P, 0.55, 0.895, 0, 0.24);
     addPickup('note', 'noteFoyer', 'یادداشت', ...P.pt(0.1, 0.9, 0.02), { text: '۹ آبان — دوباره صدایش را شنیدم. می‌گویند با نور مستقیم چراغ‌قوه می‌توان عقبش راند، اما باتری زود تمام می‌شود. اگر تعقیبت کرد، پنهان شو و نفس نکش. فیوز جعبهٔ برق را در آشپزخانه بگرد.' });
+    // armchair by the stairs
     P = new Placer(B, r.x1w + 3.4, r.z2w - 1.4, -PI / 2, M);
     armchair(P, M.fabricGreen);
+    // coat rack
     B.cyl(0.04, 0.05, 1.9, M.woodDark, r.x2w - 0.5, 0.95, r.z2w - 0.6, 8);
     B.cyl(0.3, 0.34, 0.06, M.woodDark, r.x2w - 0.5, 0.03, r.z2w - 0.6, 10);
     B.box(0.5, 1.1, 0.25, M.fabricGreen, r.x2w - 0.5, 1.35, r.z2w - 0.55);
+    // portraits
     painting(new Placer(B, r.x1w + 4.2, r.z2w, PI, M), 0.95, 1.25, M.painting0, 2.0);
     painting(new Placer(B, r.x2w - 3.4, r.z2w, PI, M), 0.95, 1.25, M.painting2, 2.0);
     painting(new Placer(B, r.x2w, r.z1w + 1.4, PI / 2, M), 0.85, 1.15, M.painting1, 2.05);
+    // wall sconce on the west wall
     sconce(new Placer(B, r.x1w, r.z1w + 2.0, -PI / 2, M));
+    // broken vase on the floor
     B.cyl(0.13, 0.09, 0.34, M.tilesFloor, r.x2w - 1.2, 0.17, r.z1w + 1.0, 9, 0, 0, 0.5);
     B.collider(r.x2w - 1.5, r.z1w + 0.75, r.x2w - 0.9, r.z1w + 1.25, 'vase');
   }
 
+  // =========================== CORRIDOR (راهرو) ===========================
   {
     const r = R.corridor;
     const z = r.cz;
     B.plane(r.w - 1.2, 1.9, M.carpet, r.cx, 0.016, z, 0, 3);
+    // sconces on the north wall
     for (const [x, fuse, tier] of [[13.5, true, 1], [22.5, false, 1], [37.5, true, 2]]) {
       sconce(new Placer(B, x, r.z1w, PI, M));
       addLight({ x, y: 2.0, z: r.z1w + 0.45, color: 0xffa858, intensity: 20 * F, distance: 10, flicker: 0.42, fuse, tier, speed: 9 });
     }
+    // portraits along both walls
     const northX = [4.5, 10.5, 16.5, 25.5, 31.5, 43.5];
     northX.forEach((x, i) => painting(new Placer(B, x, r.z1w, PI, M), 0.8, 1.05, M['painting' + ((i + 1) % 4)], 1.95));
     [7.5, 12.5, 36.5, 42.0].forEach((x, i) => painting(new Placer(B, x, r.z2w, 0, M), 0.8, 1.05, M['painting' + ((i + 2) % 4)], 1.95));
+    // window glow at the west end
     const Pw = new Placer(B, r.x1w + WALL_T / 2 + 0.03, z, -PI / 2, M);
     windowFrame(Pw, 1.4, 2.0, 1.65, M);
     addLight({ x: r.x1w + 1.0, y: 1.9, z, color: 0x6f8fd8, intensity: 13 * F, distance: 11, flicker: 0.08, speed: 2, tier: 3 });
+    // console table with dead flowers
     let P = new Placer(B, 10.3, r.z2w - 0.45, 0, M);
     table(P, 1.2, 0.4, 0.8);
     B.cyl(0.09, 0.06, 0.24, M.tilesFloor, 10.3, 0.92, r.z2w - 0.45, 8);
     B.sphere(0.16, M.fabricGreen, 10.3, 1.14, r.z2w - 0.45, 1, 0.8, 1, 7);
     P = new Placer(B, 42.2, r.z2w - 0.45, 0, M);
     table(P, 1.2, 0.4, 0.8);
+    // sleeping pill bottle / battery on the far table
     addPickup('battery', 'batteryCorridor', 'باتری', 42.2, 0.9, r.z2w - 0.45);
+    // fuse box on the north wall near the east end
     const fx = 44.1, fz = r.z1w + WALL_T / 2 + 0.06;
     B.box(0.52, 0.66, 0.16, M.metal, fx, 1.5, fz, 0, 0.5);
     B.box(0.44, 0.56, 0.03, M.woodDark, fx, 1.5, fz + 0.085);
     B.sphere(0.035, M.ember, fx + 0.15, 1.7, fz + 0.11, 1, 1, 0.5, 6);
     B.box(0.06, 0.16, 0.06, M.gold, fx - 0.08, 1.52, fz + 0.11);
+    // fallen chair, debris
     P = new Placer(B, 28.5, r.z2w - 0.7, 0.7, M);
     chair(P, M.wood);
     B.box(0.9, 0.02, 0.6, M.paper, 17.3, 0.03, z + 0.45, 0.4);
@@ -462,7 +516,9 @@ export function buildWorld(scene, quality = 'high') {
   return buildWorldB({ scene, M, B, R, doors, doorByKey, pickups, hideSpots, animated, addLight, addPickup, addHide, lights, grid, edgeWall, wallSegs, F });
 }
 
+// Window frames need a wall-offset along the wall; Placer local x runs along the wall.
 export function windowFrameAt(P, w, h, y, offsetAlongX = 0) {
+  // shift the placer target by drawing through a temporary offset placer
   windowFrame(new OffsetPlacer(P, offsetAlongX), w, h, y, P.mats);
 }
 class OffsetPlacer {
