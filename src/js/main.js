@@ -6,7 +6,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { preloadTextures, noiseDataURL, texStatus } from './textures.js';
+import { preloadTextures, noiseDataURL, texStatus, setMaxAniso } from './textures.js';
+import { createEnvironment, GradeShader, buildTorchRig, applyTorchFx, createWeather } from './fx.js';
 import { buildWorld, CELL } from './world.js';
 import { AudioEngine } from './audio.js';
 import { Player } from './player.js';
@@ -27,12 +28,14 @@ try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '
 const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ } };
 
 const TIERS = {
-  high: { dpr: 1.75, shadow: 1024, bloom: true, grade: true, lights: 2, fog: 0.030 },
-  medium: { dpr: 1.3, shadow: 512, bloom: false, grade: true, lights: 2, fog: 0.034 },
-  low: { dpr: 1.0, shadow: 512, bloom: false, grade: false, lights: 1, fog: 0.038 },
+  high: { dpr: 1.6, shadow: 1024, bloom: true, grade: true, lights: 3, fog: 0.027, env: true, beam: true },
+  medium: { dpr: 1.2, shadow: 512, bloom: false, grade: true, lights: 2, fog: 0.031, env: true, beam: true },
+  low: { dpr: 0.85, shadow: 256, bloom: false, grade: false, lights: 1, fog: 0.036, env: false, beam: false },
 };
+const MAX_PIXELS = 2.4e6; // keep the drawing buffer small enough for phone GPUs
 const isTouch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
-let autoTier = isTouch ? 'medium' : 'high';
+const devMem = navigator.deviceMemory || 4, devCores = navigator.hardwareConcurrency || 4;
+let autoTier = !isTouch ? 'high' : (devMem <= 2 || devCores <= 2) ? 'low' : 'medium';
 let tierName = 'medium';
 let fpsStrikes = 0, fpsAcc = 0, fpsFrames = 0, warmup = 0;
 
@@ -58,24 +61,50 @@ grainEl.style.backgroundImage = `url(${noiseDataURL()})`;
 // ---------------------------------------------------------------------------
 // Renderer / scene / camera
 // ---------------------------------------------------------------------------
-let renderer, scene, camera, composer = null, gradePass = null, bloomPass = null;
-let world, player, monster, audio, torch = { light: null, base: 150 };
+let renderer, scene, camera, composer = null, gradePass = null, bloomPass = null, envTex = null;
+let world, player, monster, audio, torch = { light: null, base: 30 };
 let tier = TIERS.medium;
-const W = () => document.documentElement.clientWidth || window.innerWidth;
-const H = () => document.documentElement.clientHeight || window.innerHeight;
+let weather = null;
+const W = () => document.documentElement.clientWidth || window.innerWidth || 360;
+const H = () => document.documentElement.clientHeight || window.innerHeight || 640;
+
+function showBootError(msg) {
+  try {
+    if (window.__SOM_SHOW_ERR) window.__SOM_SHOW_ERR(msg);
+    else { el.loadText.textContent = msg; el.loadText.style.color = '#ff9a85'; }
+  } catch (e) { /* ignore */ }
+}
+
+// Ask for a WebGL2 context with the strictest settings first and relax them if the phone refuses.
+function acquireGL() {
+  const tries = [
+    { antialias: false, alpha: false, stencil: false, depth: true, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: false },
+    { antialias: false, alpha: false, stencil: false, depth: true, powerPreference: 'default' },
+    { antialias: false, alpha: false, depth: true },
+    {},
+  ];
+  for (const opt of tries) {
+    try { const gl = canvas.getContext('webgl2', opt); if (gl) return gl; } catch (e) { /* try the next one */ }
+  }
+  return null;
+}
 
 function initRenderer() {
-  try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false });
-  } catch (err) {
-    el.loadText.textContent = 'مرورگر شما از گرافیک سه‌بعدی (WebGL2) پشتیبانی نمی‌کند. لطفاً Chrome یا Firefox را به‌روز کن.';
-    throw err;
-  }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.3));
+  const gl = acquireGL();
+  if (!gl) { const err = new Error('WebGL2 is not available'); err.code = 'NOWEBGL'; throw err; }
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    state = 'paused';
+    showBootError('ارتباط با کارت گرافیک گوشی قطع شد. «تلاش دوباره» را بزن.');
+    showScreen('screen-boot');
+  }, false);
+  canvas.addEventListener('webglcontextrestored', () => { try { location.reload(); } catch (e) { /* ignore */ } }, false);
+  renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.2));
   renderer.setSize(W(), H(), false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.3;
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.autoClear = true;
@@ -104,47 +133,9 @@ function disposComposer() {
   composer = null; gradePass = null; bloomPass = null;
 }
 
-const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uFear: { value: 0 }, uSat: { value: 0.86 }, uVig: { value: 0.55 }, uGrain: { value: 0.04 }, uAb: { value: 0.9 } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uTime, uFear, uSat, uVig, uGrain, uAb; varying vec2 vUv;
-    float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    void main(){
-      vec2 c = vUv - 0.5; float r2 = dot(c, c);
-      float ab = (uAb * 0.0016 + uFear * 0.0045) * (0.35 + r2 * 5.0);
-      vec2 off = c * ab;
-      float pr = texture2D(tDiffuse, vUv + off).r;
-      float pg = texture2D(tDiffuse, vUv).g;
-      float pb = texture2D(tDiffuse, vUv - off).b;
-      vec3 col = vec3(pr, pg, pb);
-      float l = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(vec3(l), col, uSat);
-      col *= vec3(0.94, 0.99, 1.06);                       // cold, sickly grade
-      col = (col - 0.5) * 1.07 + 0.5;                      // gentle contrast
-      col += (hash(vUv * vec2(1920.0, 1080.0) + fract(uTime) * 71.3) - 0.5) * uGrain;
-      float vig = smoothstep(0.86, 0.22, sqrt(r2) * (1.0 + uFear * 0.22));
-      col *= mix(1.0 - uVig, 1.0, vig);
-      // red pulse creeping in from the edges when the Shadow is close
-      float pulse = 0.65 + 0.35 * sin(uTime * 6.0 + r2 * 14.0);
-      col = mix(col, vec3(col.r * 1.35 + 0.07, col.g * 0.32, col.b * 0.3), uFear * pulse * (1.0 - vig) * 0.85);
-      gl_FragColor = vec4(col, 1.0);
-    }`,
-};
-
-function buildTorch() {
-  const spot = new THREE.SpotLight(0xfff1d6, 0, 30, 0.52, 0.6, 1.45);
-  spot.position.set(0.24, -0.22, -0.12);
-  spot.castShadow = true;
-  spot.shadow.mapSize.set(tier.shadow, tier.shadow);
-  spot.shadow.camera.near = 0.25; spot.shadow.camera.far = 30;
-  spot.shadow.bias = -0.0012; spot.shadow.normalBias = 0.035;
-  const target = new THREE.Object3D();
-  target.position.set(0, -0.06, -6);
-  camera.add(spot); camera.add(target);
-  spot.target = target;
-  torch = { light: spot, base: 150, target };
-}
+function buildTorch() { torch = buildTorchRig(camera, tier, tier.shadow); }
+function updateTorchFx(level) { applyTorchFx(torch, tier, level); }
+function updateLightning(dt, force = false) { if (weather) weather.update(dt, force); }
 
 // ---------------------------------------------------------------------------
 // Game state
@@ -211,7 +202,7 @@ function resetLevel() {
   fearEl.style.opacity = 0;
   flashEl.style.opacity = 0; flashEl.classList.remove('red');
   el.btnRun.classList.remove('on'); el.btnCrouch.classList.remove('on'); el.btnTorch.classList.add('on');
-  torch.light.intensity = 0;
+  updateTorchFx(0);
   updateHud(0);
 }
 
@@ -476,6 +467,7 @@ function updateCameraPlaying(dt) {
 function stepGame(dt) {
   gameTime += dt;
   world.update(dt);
+  updateLightning(dt);
   if (!hiddenSpot) player.update(dt, world); else { player.hidden = true; player.update(dt, world); }
   updateCameraPlaying(dt);
 
@@ -562,7 +554,7 @@ function stepGame(dt) {
   // torch flicker when the monster is near
   const near = monsterAwake && monster.dist < 9 ? (1 - monster.dist / 9) : 0;
   const flick = 1 - near * 0.3 * (0.5 + 0.5 * Math.sin(gameTime * 43 + Math.sin(gameTime * 7) * 3));
-  if (torch.light) torch.light.intensity = torch.base * player.torchLevel * flick;
+  updateTorchFx(player.torchLevel * flick);
 
   audio.update(dt, { x: player.x, y: player.eyeY, z: player.z, yaw: player.yaw, fear: Math.max(fear, player.hidden && monsterAwake ? 0.4 : 0), chase: monsterAwake && monster.state === 'chase' ? 1 : 0 });
   updateHud(dt);
@@ -583,7 +575,7 @@ function stepJumpscare(dt) {
   const s = Math.sin(jsT * 58) * 0.028 * Math.max(0, 1 - jsT);
   camera.position.x += s; camera.position.y += Math.cos(jsT * 47) * 0.02 * Math.max(0, 1 - jsT);
   camera.rotation.z = Math.sin(jsT * 51) * 0.05 * Math.max(0, 1 - jsT);
-  if (torch.light) torch.light.intensity = torch.base * (0.75 + 0.25 * Math.sin(jsT * 50));
+  updateTorchFx(0.75 + 0.25 * Math.sin(jsT * 50));
   camera.rotation.y = player.yaw + Math.sin(jsT * 23) * 0.03; camera.rotation.x = player.pitch * 0.3 + Math.sin(jsT * 17) * 0.03;
   flashEl.style.opacity = (0.16 + 0.14 * Math.sin(jsT * 30)).toFixed(2);
   fearEl.style.opacity = 0.75;
@@ -600,11 +592,12 @@ function stepWinning(dt) {
 
 function stepMenu(dt) {
   world.update(dt);
+  updateLightning(dt);
   const t = performance.now() / 1000;
   // slow, uneasy camera in the foyer
   camera.position.set(24.3 + Math.sin(t * 0.11) * 0.9, 1.72 + Math.sin(t * 0.3) * 0.03, 29.6 + Math.cos(t * 0.09) * 0.5);
   camera.rotation.set(-0.03 + Math.sin(t * 0.17) * 0.025, 0.12 + Math.sin(t * 0.13) * 0.55, 0);
-  if (torch.light) torch.light.intensity = 0;
+  updateTorchFx(0);
 }
 
 function updateHud() {
@@ -660,10 +653,10 @@ function frame(now) {
     if (fpsAcc >= 1.6) {
       const fps = fpsFrames / fpsAcc; fpsAcc = 0; fpsFrames = 0;
       if (warmup <= 0) {
-        if (fps < 27) fpsStrikes++; else fpsStrikes = Math.max(0, fpsStrikes - 1);
+        if (fps < 27) fpsStrikes += fps < 15 ? 2 : 1; else fpsStrikes = Math.max(0, fpsStrikes - 1);
         if (fpsStrikes >= 2 && tierName !== 'low') {
           const next = tierName === 'high' ? 'medium' : 'low';
-          fpsStrikes = 0; warmup = 1.5;
+          fpsStrikes = 0; warmup = 1.8;
           autoTier = next;
           if (settings.quality === 'auto' || next === 'low') { applyTier(next, true); showMsg('برای روان ماندن بازی، کیفیت گرافیک یک پله کاهش یافت.', '', 3200); }
         }
@@ -677,8 +670,10 @@ function frame(now) {
 // ---------------------------------------------------------------------------
 function applyTier(name, isAuto = false) {
   tierName = name; tier = TIERS[name];
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, tier.dpr));
-  renderer.setSize(W(), H(), false);
+  const vw = W(), vh = H();
+  const cap = Math.max(0.75, Math.sqrt(MAX_PIXELS / Math.max(1, vw * vh)));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, tier.dpr, cap));
+  renderer.setSize(vw, vh, false);
   if (torch.light) {
     torch.light.shadow.mapSize.set(tier.shadow, tier.shadow);
     if (torch.light.shadow.map) { torch.light.shadow.map.dispose(); torch.light.shadow.map = null; }
@@ -687,7 +682,10 @@ function applyTier(name, isAuto = false) {
     world.lights.forEach((L) => { L.light.visible = L.tier <= tier.lights; });
     if (scene.fog) scene.fog.density = tier.fog;
   }
-  grainEl.style.display = tier.grade ? 'none' : 'block';
+  if (scene) scene.environment = tier.env ? envTex : null;
+  // extra flashlight effects are hidden on the lowest tier (the light itself stays)
+  for (const m of [torch.beam, torch.body, torch.lensGlow, torch.lens]) if (m) m.visible = !!tier.beam;
+  grainEl.style.display = 'block';
   makeComposer(tier);
   document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.q === (isAuto ? settings.quality : settings.quality === 'auto' ? 'auto' : name)));
 }
@@ -754,16 +752,20 @@ async function boot() {
   showScreen('screen-boot');
   const setLoad = (p, t) => { el.loadFill.style.width = p + '%'; if (t) el.loadText.textContent = t; };
   try {
+    setLoad(6, 'در حال روشن کردن موتور گرافیکی...');
     initRenderer();
+    setMaxAniso(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
     scene = new THREE.Scene();
     camera = new THREE.PerspectiveCamera(72, W() / H(), 0.05, 90);
     camera.rotation.order = 'YXZ';
     scene.add(camera);
     audio = new AudioEngine(); audio.setVolume(settings.volume);
-    setLoad(15, 'در حال خواندن بافت‌های سنگی و چوبی...');
-    await preloadTextures('');
-    setLoad(35, 'در حال بافت دیوارها و کف اتاق‌ها...');
-    await new Promise((r) => setTimeout(r, 30));
+    weather = createWeather(() => world, () => audio);
+    setLoad(12, 'در حال خواندن بافت‌های سنگی و چوبی...');
+    await preloadTextures('', (d, t) => setLoad(12 + Math.round(22 * d / Math.max(1, t)), `در حال خواندن بافت‌ها... (${fa(d)} از ${fa(t)})`));
+    setLoad(36, 'در حال بافت دیوارها و کف اتاق‌ها...');
+    await new Promise((r) => setTimeout(r, 20));
+    envTex = createEnvironment(renderer);
     world = buildWorld(scene, 'high');
     setLoad(45, 'در حال چیدن مبلمان و قاب‌های قدیمی...');
     await new Promise((r) => setTimeout(r, 20));
@@ -818,11 +820,18 @@ async function boot() {
       debugOpen(id) { const d = world.doors.find((q) => q.id === id); if (d) { d.locked = false; openDoor(d); } },
       debugWake() { if (!monsterAwake) { inv.add('masterKey'); wakeMonster(); } },
       debugInteract() { if (currentInteract) onInteract(true); },
+      forceLightning() { updateLightning(0, true); },
+      setQuality(q) { settings.quality = q; autoTier = q === 'auto' ? autoTier : q; applyTier(q === 'auto' ? autoTier : q, q === 'auto'); },
+      get lightning() { return weather ? weather.value : 0; },
+      get env() { return !!scene.environment; },
+      get torchFx() { return !!(torch.beam && torch.beam.visible); },
     };
+    if (window.__SOM_CLEAR_ERR) window.__SOM_CLEAR_ERR();
   } catch (err) {
     console.error('[SOM] boot failed', err);
-    el.loadText.textContent = 'خطا در راه‌اندازی بازی: ' + (err && err.message ? err.message : err);
-    el.loadText.style.color = '#ff9a85';
+    showBootError(err && err.code === 'NOWEBGL'
+      ? 'مرورگر این گوشی از گرافیک WebGL2 پشتیبانی نمی‌کند. بازی را با Chrome به‌روز باز کن.'
+      : 'خطا در راه‌اندازی بازی: ' + (err && err.message ? err.message : err));
     return;
   }
 }
