@@ -96,7 +96,8 @@ export class Monster {
     const w = this.world;
     const s = w.cellAt(fromX, fromZ), t = w.cellAt(toX, toZ);
     if (!s || !t || !s.room || !t.room) return [];
-    const start = s.cz * COLS + s.cx, goal = t.cz * COLS + t.cx;
+    const start = s.gz * COLS + s.gx, goal = t.gz * COLS + t.gx;
+    if (!Number.isFinite(start) || !Number.isFinite(goal)) return [];
     if (start === goal) return [];
     const prev = new Int32Array(COLS * ROWS).fill(-1);
     prev[start] = start;
@@ -115,7 +116,7 @@ export class Monster {
         prev[id] = cur; q.push(id);
       }
     }
-    if (prev[goal] === -1) return [];
+    if (prev[goal] === -1 || prev[goal] === undefined) return [];
     const cells = [];
     for (let c = goal; c !== start; c = prev[c]) cells.push([c % COLS, (c / COLS) | 0]);
     cells.reverse();
@@ -239,7 +240,7 @@ export class Monster {
           if (this.waitT <= 0) {
             const wps = w.monsterWaypoints;
             const pick = wps[(Math.random() * wps.length) | 0];
-            const c = w.cellCenter(pick.cx, pick.cz);
+            const c = w.cellCenter(pick.gx, pick.gz);
             this._setTarget(c.x, c.z);
           }
         } else if (Math.hypot(this.target.x - this.x, this.target.z - this.z) < 0.9) {
@@ -267,8 +268,8 @@ export class Monster {
         const c = w.cellCenter(cx, cz);
         const cur = w.cellAt(this.x, this.z);
         let doorBlocked = false;
-        if (cur && cur.room && (cur.cx !== cx || cur.cz !== cz)) {
-          const edge = w.edgeInfo(cur.cx, cur.cz, cx, cz);
+        if (cur && cur.room && (cur.gx !== cx || cur.gz !== cz)) {
+          const edge = w.edgeInfo(cur.gx, cur.gz, cx, cz);
           const door = edge.door;
           if (door && door.amount < 0.55) {
             if (!this.opening || this.opening !== door) {
