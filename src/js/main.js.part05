@@ -1,4 +1,73 @@
-ath.sin(jsT * 17) * 0.03;
+      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+      const ang = Math.acos(clamp((fx * dx + fz * dz) / d, -1, 1));
+      if (ang < 0.34 && world.losClear(player.x, player.z, monster.x, monster.z)) beamOn = true;
+    }
+  }
+  player.beamOn = beamOn;
+
+  // monster
+  if (monsterAwake) {
+    monster.update(dt, { x: player.x, z: player.z }, {
+      camYaw: player.yaw, eyeY: player.eyeY, hidden: player.hidden, crouch: player.crouch, beamOn, lightOn: player.lightOn, difficulty: settings.difficulty,
+    });
+    if (state !== 'playing') return; // attack started
+    // hidden players get found if the monster saw them hide
+    if (hiddenSpot && hideKnown && monster.dist < 1.9) {
+      monster.state = 'attack'; monster.attackT = 0; monster.mouth.visible = true;
+      audio.scream(); onMonsterAttack();
+      return;
+    }
+    if (monster.state === 'chase' && !wasChasing) { runStats.chased++; wasChasing = true; vibrate(50); }
+    if (monster.state !== 'chase' && monster.state !== 'search') wasChasing = false;
+    if (monster.state === 'stun' && !wasStunned) { wasStunned = true; showMsg('نور او را عقب راند! حالا وقت فرار است.', 'good', 3600); }
+    if (monster.state !== 'stun') wasStunned = false;
+  }
+  // apparition
+  if (monster.ghost && monster.ghost.visible) {
+    monster.ghostT -= dt;
+    monster.ghost.position.y = 1.55 + Math.sin(gameTime * 2.2) * 0.06;
+    if (monster.ghostT <= 0) monster.ghost.visible = false;
+  }
+
+  // fear: drives heartbeat, vignette pulse and red edges
+  let targetFear = 0;
+  if (monsterAwake) {
+    const d = monster.dist;
+    targetFear = clamp(1 - d / 17, 0, 1);
+    if (monster.state === 'chase' || monster.state === 'attack') targetFear = clamp(targetFear * 1.15 + 0.25, 0, 1);
+    else targetFear *= 0.75;
+    if (monster.state === 'stun') targetFear *= 0.5;
+  }
+  if (monster.ghost && monster.ghost.visible) targetFear = Math.max(targetFear, 0.65);
+  fear += (targetFear - fear) * Math.min(1, dt * 2.2);
+  fearEl.style.opacity = (fear * 0.55).toFixed(3);
+
+  // torch flicker when the monster is near
+  const near = monsterAwake && monster.dist < 9 ? (1 - monster.dist / 9) : 0;
+  const flick = 1 - near * 0.3 * (0.5 + 0.5 * Math.sin(gameTime * 43 + Math.sin(gameTime * 7) * 3));
+  updateTorchFx(player.torchLevel * flick);
+
+  audio.update(dt, { x: player.x, y: player.eyeY, z: player.z, yaw: player.yaw, fear: Math.max(fear, player.hidden && monsterAwake ? 0.4 : 0), chase: monsterAwake && monster.state === 'chase' ? 1 : 0 });
+  updateHud(dt);
+}
+
+function onMonsterAttack() {
+  if (state !== 'playing') return;
+  state = 'jumpscare'; jsT = 0;
+  player.unlockPointer();
+  touchEl.classList.add('hidden'); hud.classList.add('hidden');
+  flashEl.classList.add('red'); flashEl.style.opacity = 0.25;
+  vibrate([120, 40, 200]);
+}
+
+function stepJumpscare(dt) {
+  jsT += dt;
+      monster.update(dt, { x: player.x, z: player.z }, { camYaw: player.yaw, eyeY: player.eyeY, hidden: false, crouch: false, beamOn: false, lightOn: false, difficulty: settings.difficulty });
+  const s = Math.sin(jsT * 58) * 0.028 * Math.max(0, 1 - jsT);
+  camera.position.x += s; camera.position.y += Math.cos(jsT * 47) * 0.02 * Math.max(0, 1 - jsT);
+  camera.rotation.z = Math.sin(jsT * 51) * 0.05 * Math.max(0, 1 - jsT);
+  updateTorchFx(0.75 + 0.25 * Math.sin(jsT * 50));
+  camera.rotation.y = player.yaw + Math.sin(jsT * 23) * 0.03; camera.rotation.x = player.pitch * 0.3 + Math.sin(jsT * 17) * 0.03;
   flashEl.style.opacity = (0.16 + 0.14 * Math.sin(jsT * 30)).toFixed(2);
   fearEl.style.opacity = 0.75;
   if (jsT > 1.45) { flashEl.classList.remove('red'); fearEl.style.opacity = 0; die(); }
@@ -102,48 +171,3 @@ function applyTier(name, isAuto = false) {
   }
   if (world) {
     world.lights.forEach((L) => { L.light.visible = L.tier <= tier.lights; });
-    if (scene.fog) scene.fog.density = tier.fog;
-  }
-  if (scene) scene.environment = tier.env ? envTex : null;
-  // extra flashlight effects are hidden on the lowest tier (the light itself stays)
-  for (const m of [torch.beam, torch.body, torch.lensGlow, torch.lens]) if (m) m.visible = !!tier.beam;
-  grainEl.style.display = 'block';
-  makeComposer(tier);
-  document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.q === (isAuto ? settings.quality : settings.quality === 'auto' ? 'auto' : name)));
-}
-
-// ---------------------------------------------------------------------------
-// UI wiring
-// ---------------------------------------------------------------------------
-function bindUi() {
-  const click = (id, fn) => $(id).addEventListener('click', (e) => { audio && audio.uiClick && audio.ready && audio.uiClick(); fn(e); });
-  const pauseBtn = $('btn-pause');
-  pauseBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); pauseGame(); });
-  pauseBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); pauseGame(); }, { passive: false });
-  click('btn-start', () => startGame());
-  click('btn-howto', () => showScreen('screen-howto'));
-  click('btn-settings-menu', () => { syncSettingsUi(); showScreen('screen-settings'); });
-  click('btn-settings-p', () => { pausedFrom = 'pause'; syncSettingsUi(); showScreen('screen-settings'); });
-  click('btn-settings-back', () => { if (state === 'paused' && pausedFrom === 'pause') showScreen('screen-pause'); else showScreen('screen-menu'); });
-  click('btn-howto-back', () => showScreen('screen-menu'));
-  click('btn-resume', () => resumeGame());
-  click('btn-restart-p', () => { hiddenSpot = null; startGame(); });
-  click('btn-menu-p', () => toMenu());
-  click('btn-retry', () => startGame());
-  click('btn-menu-d', () => toMenu());
-  click('btn-again', () => startGame());
-  click('btn-menu-e', () => toMenu());
-  click('btn-levels', () => { renderLevels(); showScreen('screen-levels'); });
-  click('btn-levels-end', () => { renderLevels(); showScreen('screen-levels'); });
-  click('btn-levels-back', () => showScreen('screen-menu'));
-  click('btn-portrait', () => { document.body.classList.toggle('portrait-fit'); settings.portraitFit = document.body.classList.contains('portrait-fit'); saveSettings(); });
-
-  document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
-    settings.quality = b.dataset.q; saveSettings();
-    if (settings.quality === 'auto') { autoTier = isTouch ? 'medium' : 'high'; applyTier(autoTier, true); } else { autoTier = settings.quality; applyTier(settings.quality); }
-    warmup = 1.5; fpsStrikes = 0;
-  }));
-  document.querySelectorAll('#difficulty-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
-    settings.difficulty = b.dataset.d; if (player) player.difficulty = settings.difficulty; saveProgress(); saveSettings(); syncSettingsUi();
-  }));
-  $('set-sens').addEventListener('input', (e) => { settings.sens = +e.target.value; player.sens = settings.sens; $('sens-val').textContent = fa(settings.sens.toFixed(2)); saveSetti
