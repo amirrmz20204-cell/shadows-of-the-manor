@@ -1,1 +1,0 @@
-!!yAarC1zRRPpeBdzCAAAA=\",\n  door: \"data:image/webp;base64,UklGRhR7AABXRUJQVlA4IAh7
