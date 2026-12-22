@@ -155,16 +155,25 @@ export function buildWorldC(ctx) {
     }
     return true;
   }
-  function edgeInfo(x, z) {
-    // distance to the nearest wall edge (for hiding under bed etc.)
-    let best = 99;
-    for (const c of B.colliders) {
-      if (!c.active) continue;
-      const dx = Math.max(c.x1 - x, 0, x - c.x2);
-      const dz = Math.max(c.z1 - z, 0, z - c.z2);
-      best = Math.min(best, Math.hypot(dx, dz));
-    }
-    return best;
+  // Edge between two neighbouring cells: can it be walked through, and is there a door on it?
+  function edgeInfo(gx, gz, nx, nz) {
+    let key = null;
+    if (nz === gz && nx === gx + 1) key = `v:${gx + 1}:${gz}`;
+    else if (nz === gz && nx === gx - 1) key = `v:${gx}:${gz}`;
+    else if (nx === gx && nz === gz + 1) key = `h:${gx}:${gz + 1}`;
+    else if (nx === gx && nz === gz - 1) key = `h:${gx}:${gz}`;
+    if (!key) return { passable: false, door: null };
+    const rowB = grid[nz];
+    const roomB = rowB ? rowB[nx] : null;
+    const door = doorByKey.get(key) || null;
+    const walled = edgeWall.has(key);
+    return { passable: !!roomB && (!walled || !!door), door };
+  }
+
+  // Cells the Shadow can wander to when patrolling.
+  const monsterWaypoints = [];
+  for (let gz = 0; gz < ROWS; gz++) for (let gx = 0; gx < COLS; gx++) {
+    if (grid[gz][gx]) monsterWaypoints.push({ gx, gz });
   }
   function cellCenter(cx, cz) { return { x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL }; }
 
@@ -213,7 +222,7 @@ export function buildWorldC(ctx) {
   const world = {
     scene, M, B, R, doors, doorByKey, pickups, hideSpots, animated, lights,
     grid, edgeWall, wallSegs, F, moon, hemi,
-    cellAt, inWall, collideCircle, losClear, edgeInfo, cellCenter,
+    cellAt, inWall, collideCircle, losClear, edgeInfo, cellCenter, monsterWaypoints,
     setFuse, get fuseInstalled() { return fuseInstalled; },
     update,
     spawn,
