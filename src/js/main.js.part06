@@ -1,4 +1,48 @@
-ngs(); });
+    if (scene.fog) scene.fog.density = tier.fog;
+  }
+  if (scene) scene.environment = tier.env ? envTex : null;
+  // extra flashlight effects are hidden on the lowest tier (the light itself stays)
+  for (const m of [torch.beam, torch.body, torch.lensGlow, torch.lens]) if (m) m.visible = !!tier.beam;
+  grainEl.style.display = 'block';
+  makeComposer(tier);
+  document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.q === (isAuto ? settings.quality : settings.quality === 'auto' ? 'auto' : name)));
+}
+
+// ---------------------------------------------------------------------------
+// UI wiring
+// ---------------------------------------------------------------------------
+function bindUi() {
+  const click = (id, fn) => $(id).addEventListener('click', (e) => { audio && audio.uiClick && audio.ready && audio.uiClick(); fn(e); });
+  const pauseBtn = $('btn-pause');
+  pauseBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); pauseGame(); });
+  pauseBtn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); pauseGame(); }, { passive: false });
+  click('btn-start', () => startGame());
+  click('btn-howto', () => showScreen('screen-howto'));
+  click('btn-settings-menu', () => { syncSettingsUi(); showScreen('screen-settings'); });
+  click('btn-settings-p', () => { pausedFrom = 'pause'; syncSettingsUi(); showScreen('screen-settings'); });
+  click('btn-settings-back', () => { if (state === 'paused' && pausedFrom === 'pause') showScreen('screen-pause'); else showScreen('screen-menu'); });
+  click('btn-howto-back', () => showScreen('screen-menu'));
+  click('btn-resume', () => resumeGame());
+  click('btn-restart-p', () => { hiddenSpot = null; startGame(); });
+  click('btn-menu-p', () => toMenu());
+  click('btn-retry', () => startGame());
+  click('btn-menu-d', () => toMenu());
+  click('btn-again', () => startGame());
+  click('btn-menu-e', () => toMenu());
+  click('btn-levels', () => { renderLevels(); showScreen('screen-levels'); });
+  click('btn-levels-end', () => { renderLevels(); showScreen('screen-levels'); });
+  click('btn-levels-back', () => showScreen('screen-menu'));
+  click('btn-portrait', () => { document.body.classList.toggle('portrait-fit'); settings.portraitFit = document.body.classList.contains('portrait-fit'); saveSettings(); });
+
+  document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    settings.quality = b.dataset.q; saveSettings();
+    if (settings.quality === 'auto') { autoTier = isTouch ? 'medium' : 'high'; applyTier(autoTier, true); } else { autoTier = settings.quality; applyTier(settings.quality); }
+    warmup = 1.5; fpsStrikes = 0;
+  }));
+  document.querySelectorAll('#difficulty-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    settings.difficulty = b.dataset.d; if (player) player.difficulty = settings.difficulty; saveProgress(); saveSettings(); syncSettingsUi();
+  }));
+  $('set-sens').addEventListener('input', (e) => { settings.sens = +e.target.value; player.sens = settings.sens; $('sens-val').textContent = fa(settings.sens.toFixed(2)); saveSettings(); });
   $('set-vol').addEventListener('input', (e) => { settings.volume = +e.target.value; audio.setVolume(settings.volume); $('vol-val').textContent = fa(Math.round(settings.volume * 100)) + '٪'; saveSettings(); });
   $('set-vib').addEventListener('change', (e) => { settings.vibrate = e.target.checked; saveSettings(); });
   $('set-invert').addEventListener('change', (e) => { settings.invert = e.target.checked; player.invert = settings.invert; saveSettings(); });
