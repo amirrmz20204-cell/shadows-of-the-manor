@@ -265,8 +265,8 @@ export class Player {
       const dx = (fx * fwd + rx * strafe) * this.speed * dt;
       const dz = (fz * fwd + rz * strafe) * this.speed * dt;
       const R = 0.3;
-      if (!world.collideCircle(this.x + dx, this.z, R)) this.x += dx;
-      if (!world.collideCircle(this.x, this.z + dz, R)) this.z += dz;
+      const nx = world.collideCircle(this.x + dx, this.z, R); this.x = nx.x;
+      const nz = world.collideCircle(this.x, this.z + dz, R); this.z = nz.z;
     }
     this.moving = this.speed > 0.4;
     // footsteps
@@ -302,7 +302,7 @@ export class Player {
         level = (0.35 + 0.65 * (this.battery / 15)) * (this._fl ?? 1);
       } else level = 1;
     }
-    this.torchLevel += (level - this.torchLevel) * Math.min(1, dt * 22);
+    this.torchLevel += (level - this.torchLevel) * Math.min(1, dt * 8);
     if (this.torch && this.torch.light) this.torch.light.intensity = this.torch.base * this.torchLevel;
   }
 }
