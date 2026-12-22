@@ -12,6 +12,7 @@ import { buildWorld, CELL } from './world.js';
 import { AudioEngine } from './audio.js';
 import { Player } from './player.js';
 import { Monster } from './monster.js';
+import { CHAPTERS, LEVELS } from './levels.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -24,14 +25,31 @@ const fa = (n) => String(n).replace(/\d/g, (d) => FA_DIGITS[+d]);
 // ---------------------------------------------------------------------------
 const SETTINGS_KEY = 'som-settings-v1';
 const settings = { quality: 'auto', sens: 1, volume: 0.8, vibrate: true, invert: false, difficulty: 'medium' };
-const PROGRESS_KEY = 'som-progress-v1';
-let progress = { unlocked: [0], best: {}, items: [], difficulty: 'medium' };
+const PROGRESS_KEY = 'som-progress-v2';
+const OLD_PROGRESS_KEY = 'som-progress-v1';
+let progress = { unlocked: [0], best: {}, items: [], difficulty: 'medium', collectibles: [] };
 function loadProgress() {
-  try { const raw = localStorage.getItem(PROGRESS_KEY); if (raw) progress = Object.assign(progress, JSON.parse(raw)); } catch (e) { /* ignore */ }
+  try {
+    let raw = localStorage.getItem(PROGRESS_KEY);
+    if (!raw) {
+      const oldRaw = localStorage.getItem(OLD_PROGRESS_KEY);
+      if (oldRaw) {
+        const old = JSON.parse(oldRaw);
+        progress = Object.assign(progress, old);
+        if (!Array.isArray(progress.unlocked) || progress.unlocked.length < 1) progress.unlocked = [0];
+        localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+      }
+    } else {
+      progress = Object.assign(progress, JSON.parse(raw));
+    }
+  } catch (e) { /* ignore */ }
   if (!Array.isArray(progress.unlocked)) progress.unlocked = [0];
   if (!progress.best) progress.best = {};
   if (!Array.isArray(progress.items)) progress.items = [];
+  if (!Array.isArray(progress.collectibles)) progress.collectibles = [];
   if (progress.difficulty) settings.difficulty = progress.difficulty;
+  // ensure at least 30 levels exist as locked/unlocked tree
+  if (progress.unlocked.length === 0) progress.unlocked = [0];
 }
 function saveProgress() { try { progress.difficulty = settings.difficulty; localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); } catch (e) { /* ignore */ } }
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) { /* ignore */ }
@@ -118,4 +136,38 @@ function initRenderer() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMa
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.autoClear = true;
+}
+
+function makeComposer(t) {
+  disposComposer();
+  if (!t.grade) return;
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  if (t.bloom) {
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(W(), H()), 0.34, 0.55, 0.86);
+    composer.addPass(bloomPass);
+  }
+  gradePass = new ShaderPass(GradeShader);
+  composer.addPass(gradePass);
+  composer.addPass(new OutputPass());
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(W(), H());
+}
+function disposComposer() {
+  if (!composer) return;
+  for (const p of composer.passes) if (p.dispose) p.dispose();
+  if (composer.renderTarget1) composer.renderTarget1.dispose();
+  if (composer.renderTarget2) composer.renderTarget2.dispose();
+  composer = null; gradePass = null; bloomPass = null;
+}
+
+function buildTorch() { torch = buildTorchRig(camera, tier, tier.shadow); }
+function updateTorchFx(level) { applyTorchFx(torch, tier, level); }
+function updateLightning(dt, force = false) { if (weather) weather.update(dt, force); }
+
+// ---------------------------------------------------------------------------
+// Game state
+// ---------------------------------------------------------------------------
+let state = 'boot';
