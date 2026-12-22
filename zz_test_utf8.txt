@@ -1,0 +1,3 @@
+line1 'quote'
+line2 "double"
+line3
