@@ -1,0 +1,1 @@
+!  painting: \"data:image/webp;base64,UklGRhR6AABXRUJQVlA4IAh6AACwCgKdASoAAgACPpVCm0qlo6Ikp9RsgLASiWdrbOune5B4wZ8/xtwZSzu3yd/Kuma/2ef77t/zvUZ+fvPJzqPtX/d9DXTW+jlnksAbW0H8hadOUOmDtQFX+YG0s/nvPXaRzzeg+8vhZRAHrm9G5ep/03yA/Suvf9I65S+Hat98dCfbn/EeIp+uf5j/5+
