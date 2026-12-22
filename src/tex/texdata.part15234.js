@@ -1,0 +1,1 @@
+!!lELHYTdKVsmr1OZHwU3uGPHbPs4AAA\",\n  painting: \"data:image/webp;base64,UklGRhR6AAB
