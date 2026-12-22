@@ -302,12 +302,12 @@ export function buildWorld(scene, quality = 'high') {
       const neighborRoom = (nx >= 0 && nz >= 0 && nx < COLS && nz < ROWS) ? grid[nz][nx] : null;
       const solid = nx < 0 || nz < 0 || nx >= COLS || nz >= ROWS || !grid[nz][nx] || grid[nz][nx] !== room;
       if (!solid) continue;
-      if (edgeWall.has(key)) continue; // avoid duplicate walls on shared edges
       let key, wx, wz;
       if (side === 'N') { key = `h:${cx}:${cz}`; wx = (cx + 0.5) * CELL; wz = cz * CELL; }
       else if (side === 'S') { key = `h:${cx}:${cz + 1}`; wx = (cx + 0.5) * CELL; wz = (cz + 1) * CELL; }
       else if (side === 'W') { key = `v:${cx}:${cz}`; wx = cx * CELL; wz = (cz + 0.5) * CELL; }
       else { key = `v:${cx + 1}:${cz}`; wx = (cx + 1) * CELL; wz = (cz + 0.5) * CELL; }
+      if (edgeWall.has(key)) continue; // avoid duplicate walls on shared edges
       if (OPEN_EDGES.has(key)) continue;
       const wallMat = roomDef.wall === 'plaster' ? M.plasterWall : roomDef.wall === 'tiles' ? M.tilesWall : M.wallpaper;
       const normal = { x: -dx, z: -dz };
