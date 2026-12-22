@@ -341,7 +341,7 @@ export class Monster {
   _step(dx, dz) {
     const w = this.world;
     const nx = this.x + dx, nz = this.z + dz;
-    if (!w.collideCircle(nx, this.z, 0.35)) this.x = nx;
-    if (!w.collideCircle(this.x, nz, 0.35)) this.z = nz;
+    const rx = w.collideCircle(nx, this.z, 0.35); this.x = rx.x;
+    const rz = w.collideCircle(this.x, nz, 0.35); this.z = rz.z;
   }
 }
