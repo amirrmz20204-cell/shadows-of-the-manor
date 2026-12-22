@@ -137,10 +137,11 @@ button, input { font-family: inherit; }
 .t-crouch { right: 22px; bottom: calc(env(safe-area-inset-bottom, 0px) + 124px); width: 56px; height: 56px; font-size: 11.5px; }
 .t-run { right: 98px; bottom: calc(env(safe-area-inset-bottom, 0px) + 104px); width: 56px; height: 56px; font-size: 11.5px; }
 #btn-portrait-hud {
-  position: absolute; top: calc(env(safe-area-inset-top, 0px) + 10px); right: calc(env(safe-area-inset-right, 0px) + 12px);
-  min-width: 74px; height: 34px; padding: 0 10px; border-radius: 999px;
+  position: absolute; top: calc(env(safe-area-inset-top, 0px) + 64px); left: calc(env(safe-area-inset-left, 0px) + 10px);
+  min-width: 70px; height: 34px; padding: 0 10px; border-radius: 999px;
   background: rgba(10, 11, 16, .55); color: #f1e6c8; font-size: 12px; font-weight: 700;
-  border: 1px solid rgba(233, 226, 210, .4); pointer-events: auto; touch-action: none;
+  border: 1px solid rgba(233, 226, 210, .4); pointer-events: auto; touch-action: none; cursor: pointer;
+  direction: rtl;
 }
 #btn-portrait-hud:active { background: rgba(201, 162, 74, .6); color: #17120a; }
 
@@ -220,6 +221,9 @@ input[type=range] { width: 100%; height: 32px; accent-color: #d9b25c; touch-acti
 }
 body.portrait-fit #app { left: 50%; right: auto; width: calc(100vh * 9 / 16); max-width: 100vw; transform: translateX(-50%); }
 body.portrait-fit { background: #000; }
+/* Sideways fallback: turn the portrait game upright on a phone held in landscape */
+body.rot90 { background: #000; }
+body.rot90 #app { left: 50%; right: auto; top: 50%; bottom: auto; width: calc(100vh * 9 / 16); height: 100vh; transform: translate(-50%, -50%) rotate(90deg); transform-origin: center center; }
 .level-card { border: 1px solid rgba(255,255,255,.15); border-radius: 10px; padding: 10px; margin: 6px 0; }
 .level-card.locked { opacity: .55; }
 .lc-lock { font-size: 20px; }
