@@ -12,6 +12,7 @@ import { buildWorld, CELL } from './world.js';
 import { AudioEngine } from './audio.js';
 import { Player } from './player.js';
 import { Monster } from './monster.js';
+import { CHAPTERS, LEVELS } from './levels.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -24,14 +25,31 @@ const fa = (n) => String(n).replace(/\d/g, (d) => FA_DIGITS[+d]);
 // ---------------------------------------------------------------------------
 const SETTINGS_KEY = 'som-settings-v1';
 const settings = { quality: 'auto', sens: 1, volume: 0.8, vibrate: true, invert: false, difficulty: 'medium' };
-const PROGRESS_KEY = 'som-progress-v1';
-let progress = { unlocked: [0], best: {}, items: [], difficulty: 'medium' };
+const PROGRESS_KEY = 'som-progress-v2';
+const OLD_PROGRESS_KEY = 'som-progress-v1';
+let progress = { unlocked: [0], best: {}, items: [], difficulty: 'medium', collectibles: [] };
 function loadProgress() {
-  try { const raw = localStorage.getItem(PROGRESS_KEY); if (raw) progress = Object.assign(progress, JSON.parse(raw)); } catch (e) { /* ignore */ }
+  try {
+    let raw = localStorage.getItem(PROGRESS_KEY);
+    if (!raw) {
+      const oldRaw = localStorage.getItem(OLD_PROGRESS_KEY);
+      if (oldRaw) {
+        const old = JSON.parse(oldRaw);
+        progress = Object.assign(progress, old);
+        if (!Array.isArray(progress.unlocked) || progress.unlocked.length < 1) progress.unlocked = [0];
+        localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+      }
+    } else {
+      progress = Object.assign(progress, JSON.parse(raw));
+    }
+  } catch (e) { /* ignore */ }
   if (!Array.isArray(progress.unlocked)) progress.unlocked = [0];
   if (!progress.best) progress.best = {};
   if (!Array.isArray(progress.items)) progress.items = [];
+  if (!Array.isArray(progress.collectibles)) progress.collectibles = [];
   if (progress.difficulty) settings.difficulty = progress.difficulty;
+  // ensure at least 30 levels exist as locked/unlocked tree
+  if (progress.unlocked.length === 0) progress.unlocked = [0];
 }
 function saveProgress() { try { progress.difficulty = settings.difficulty; localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); } catch (e) { /* ignore */ } }
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) { /* ignore */ }
@@ -152,8 +170,14 @@ function updateLightning(dt, force = false) { if (weather) weather.update(dt, fo
 // ---------------------------------------------------------------------------
 // Game state
 // ---------------------------------------------------------------------------
-let state = 'boot';
-let gameTime = 0, runStats = { batteries: 0, hides: 0, chased: 0 };
+let state = 'boot';let gameTime = 0, runStats = { batteries: 0, hides: 0, chased: 0 };
+let currentLevel = 0;
+let levelTimer = 0;
+let levelTarget = 1;
+let litCandles = 0;
+let collectedCount = 0;
+let exitUnlocked = false;
+let candles = [];
 let objIndex = 0, inv = new Set();
 let hiddenSpot = null, hideBlend = 0, hideKnown = false;
 let holdT = 0, holdTarget = null, holdStart = 0, interactHeld = false;
@@ -170,6 +194,35 @@ const OBJ = [
   'با کلید اصلی خودت را به درِ اصلی برسان و فرار کن!',
 ];
 const KEY_NAMES = { libraryKey: 'کلید کتابخانه', bedroomKey: 'کلید اتاق خواب', masterKey: 'کلید اصلی' };
+const SECRETS = [
+  { id: 's0', chapter: 0, x: 6.2, z: 6.4 },
+  { id: 's1', chapter: 1, x: 40.2, z: 6.4 },
+  { id: 's2', chapter: 2, x: 6.2, z: 31.6 },
+  { id: 's3', chapter: 3, x: 40.2, z: 31.6 },
+  { id: 's4', chapter: 4, x: 24.0, z: 4.6 },
+];
+for (const s of SECRETS) s.found = (progress.collectibles || []).includes(s.id);
+
+function levelData() { return LEVELS[currentLevel] || LEVELS[0]; }
+function chapterData() { const ld = levelData(); return CHAPTERS[ld.chapter] || CHAPTERS[0]; }
+function diffMult() { const d = settings.difficulty; return d === 'easy' ? 0.75 : d === 'hard' ? 1.45 : 1.0; }
+function objectiveText() {
+  const ld = levelData();
+  if (ld.type === 'find') return `کلیدها را پیدا کن: ${fa(collectedCount)}/${fa(levelTarget)}`;
+  if (ld.type === 'collect') return `وسایل را جمع کن: ${fa(collectedCount)}/${fa(levelTarget)}`;
+  if (ld.type === 'power') return world.fuseInstalled ? 'به سمت خروج برو' : 'فیوز را در جعبهٔ برق نصب کن';
+  if (ld.type === 'candles') return `شمع‌ها را روشن کن: ${fa(litCandles)}/${fa(levelTarget)}`;
+  if (ld.type === 'chase') return 'از سایه فرار کن و به خروج برس';
+  if (ld.type === 'timer') return `قبل از پایان وقت به خروج برس: ${fa(Math.ceil(levelTimer))} ثانیه`;
+  return 'به خروج برس';
+}
+function updateObjective(announce = false) {
+  const txt = objectiveText();
+  if (el.objectiveText.textContent === txt) return;
+  el.objectiveText.textContent = txt;
+  el.objective.classList.remove('flash'); void el.objective.offsetWidth; el.objective.classList.add('flash');
+  if (announce) showMsg('هدف: ' + txt, 'good', 4200);
+}
 
 function vibrate(pattern) { if (settings.vibrate && navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) { /* ignore */ } } }
 
@@ -181,29 +234,73 @@ function showMsg(text, cls = '', dur = 4200) {
   setTimeout(() => { m.classList.add('out'); setTimeout(() => m.remove(), 650); }, dur);
 }
 function refreshObjective(announce = true) {
-  const has = (id) => inv.has(id);
-  const opened = (id) => { const d = world.doors.find((q) => q.id === id); return !!(d && d.opened); };
-  let i = 0;
-  if (monsterAwake || has('masterKey')) i = 5;
-  else if (has('bedroomKey') || opened('bedroomDoor')) i = 4;
-  else if (has('libraryKey') || opened('libraryDoor')) i = 3;
-  else if (world.fuseInstalled) i = 2;
-  else if (has('fuse')) i = 1;
-  if (i === objIndex && el.objectiveText.textContent) return;
-  objIndex = i;
-  el.objectiveText.textContent = OBJ[i];
-  el.objective.classList.remove('flash'); void el.objective.offsetWidth; el.objective.classList.add('flash');
-  if (announce) showMsg('هدف جدید: ' + OBJ[i], 'good', 5200);
+  updateObjective(announce);
+}
+function objectiveComplete() {
+  const ld = levelData();
+  if (ld.type === 'find' || ld.type === 'collect') return collectedCount >= levelTarget;
+  if (ld.type === 'power') return world.fuseInstalled;
+  if (ld.type === 'candles') return litCandles >= levelTarget;
+  if (ld.type === 'chase' || ld.type === 'timer') return true;
+  return false;
+}
+function tryUnlockExit() {
+  if (exitUnlocked) return;
+  if (!objectiveComplete()) return;
+  exitUnlocked = true;
+  const exitDoor = world.doors.find((d) => d.isExit);
+  if (exitDoor) exitDoor.locked = false;
+  showMsg('هدف کامل شد. به درِ خروج برو.', 'good', 4200);
+  updateObjective();
+}
+
+function applyChapterTheme() {
+  const ch = chapterData();
+  if (!world._baseColors) {
+    world._baseColors = {};
+    for (const k in world.M) world._baseColors[k] = world.M[k].color.getHex();
+    world._baseFog = scene.fog ? scene.fog.color.getHex() : 0x0a0c12;
+    world._baseBg = scene.background ? scene.background.getHex() : 0x05060a;
+  }
+  const t = ch.tint || [1, 1, 1];
+  for (const k in world.M) {
+    const base = new THREE.Color(world._baseColors[k]);
+    base.r *= t[0]; base.g *= t[1]; base.b *= t[2];
+    world.M[k].color.copy(base);
+  }
+  if (scene.fog) scene.fog.color.setHex(ch.fog);
+  if (scene.background) scene.background.setHex(ch.bg);
 }
 
 function resetLevel() {
-  gameTime = 0; runStats = { batteries: 0, hides: 0, chased: 0 }; objIndex = 0; inv = new Set();
+  const ld = levelData();
+  gameTime = 0; runStats = { batteries: 0, hides: 0, chased: 0 };
+  objIndex = 0; inv = new Set();
   hiddenSpot = null; hideBlend = 0; hideKnown = false; holdT = 0; holdTarget = null; holdStart = 0; interactHeld = false;
   monsterAwake = false; apparitionDone = false; seenRooms = new Set(); currentRoom = null; fear = 0; wasChasing = false; wasStunned = false;
-  el.objectiveText.textContent = OBJ[0];
+  const diff = settings.difficulty;
+  levelTarget = Math.max(1, ld.target + (diff === 'hard' ? 1 : diff === 'easy' ? -1 : 0));
+  levelTimer = (ld.timeLimit || 0) * (diff === 'easy' ? 1.35 : diff === 'hard' ? 0.75 : 1);
+  litCandles = 0; collectedCount = 0; exitUnlocked = false;
+  // candles at fixed positions
+  candles = [
+    { x: 16.5, z: 14.2, r: 1.4, lit: false },
+    { x: 31.5, z: 14.2, r: 1.4, lit: false },
+    { x: 12.0, z: 20.0, r: 1.4, lit: false },
+    { x: 36.0, z: 20.0, r: 1.4, lit: false },
+    { x: 24.0, z: 10.5, r: 1.4, lit: false },
+    { x: 24.0, z: 28.5, r: 1.4, lit: false },
+  ].slice(0, Math.max(4, ld.target + 1));
   world.setFuse(false);
   for (const d of world.doors) { d.target = 0; d.amount = 0; d.opened = false; d.locked = !!d.lock; d.collider.active = true; for (const lf of d.leaves) lf.hinge.rotation.y = lf.baseAngle; }
+  // exit door stays locked until objective complete (except chase/timer)
+  const exitDoor = world.doors.find((d) => d.isExit);
+  if (exitDoor) { exitDoor.locked = !(ld.type === 'chase' || ld.type === 'timer'); exitUnlocked = (ld.type === 'chase' || ld.type === 'timer'); }
   for (const p of world.pickups) { p.taken = false; if (p.mesh) p.mesh.visible = true; }
+  // hide pickups not relevant to level type
+  if (ld.type !== 'collect') {
+    for (const p of world.pickups) { if (p.kind === 'battery') { p.taken = true; if (p.mesh) p.mesh.visible = false; } }
+  }
   monster.reset();
   if (monster.ghost) monster.ghost.visible = false;
   player.reset(world.spawn);
@@ -214,11 +311,17 @@ function resetLevel() {
   fearEl.style.opacity = 0;
   flashEl.style.opacity = 0; flashEl.classList.remove('red');
   el.btnRun.classList.remove('on'); el.btnCrouch.classList.remove('on'); el.btnTorch.classList.add('on');
+  applyChapterTheme();
   updateTorchFx(0);
   updateHud(0);
+  updateObjective(false);
+  showMsg(chapterData().title + ' — ' + ld.title, 'good', 4200);
+  setTimeout(() => { if (state === 'playing' || state === 'menu') showMsg(ld.story, '', 5200); }, 900);
+  if (ld.monsterStart) { setTimeout(() => { if (state === 'playing') { monsterAwake = true; monster.awaken(1.6 * CELL, 6.5 * CELL); monster.enrage(player.x, player.z); audio.stinger(0.8); } }, 1200); }
 }
 
-async function startGame() {
+async function startGame(levelIndex) {
+  if (levelIndex !== undefined) currentLevel = levelIndex;
   await audio.init();
   audio.startAmbience();
   audio.setVolume(settings.volume);
@@ -239,8 +342,7 @@ function pauseGame() {
   player.unlockPointer();
   audio.suspend();
   interactHeld = false; holdT = 0; holdTarget = null; holdStart = 0;
-  showScreen('screen-pause');
-}
+  showScreen('screen-pause');}
 function resumeGame() {
   if (state !== 'paused') return;
   state = 'playing';
@@ -276,27 +378,35 @@ function win() {
   showScreen('screen-ending');
   flashEl.style.opacity = 0;
   // save progress / unlock next level
-  if (!progress.unlocked.includes(1)) progress.unlocked.push(1);
-  progress.best[0] = Math.min(progress.best[0] || Infinity, gameTime);
+  if (!progress.unlocked.includes(currentLevel + 1) && currentLevel + 1 < LEVELS.length) progress.unlocked.push(currentLevel + 1);
+  progress.best[currentLevel] = Math.min(progress.best[currentLevel] || Infinity, gameTime);
   progress.items = runStats ? (progress.items || []) : progress.items;
   saveProgress();
+  showMsg('مرحلهٔ بعدی باز شد!', 'good', 3200);
 }
 function renderLevels() {
   const list = $('levels-list'); if (!list) return;
   list.innerHTML = '';
-  const levels = [{ title: 'سایه‌های سرا', hint: 'مرحله پیش‌فرض' }];
-  levels.forEach((lv, i) => {
-    const unlocked = progress.unlocked.includes(i);
-    const card = document.createElement('div');
-    card.className = 'level-card' + (unlocked ? '' : ' locked');
-    const best = progress.best[i] ? `بهترین: ${fa(Math.floor(progress.best[i] / 60))}:${fa(String(Math.floor(progress.best[i] % 60)).padStart(2, '0'))}` : 'بدون رکورد';
-    card.innerHTML = unlocked
-      ? `<div class="lc-title">${lv.title}</div><div class="lc-best">${best}</div><button class="btn small" data-i="${i}">بازی</button>`
-      : `<div class="lc-title">${lv.title}</div><div class="lc-lock">🔒</div><div class="lc-hint">${lv.hint}</div>`;
-    list.appendChild(card);
-    const btn = card.querySelector('button');
-    if (btn) btn.addEventListener('click', () => { showScreen('screen-menu'); startGame(); });
-  });
+  const counter = document.createElement('div');
+  counter.className = 'levels-counter';
+  counter.textContent = `پیشرفت: ${fa(progress.unlocked.length)} از ${fa(LEVELS.length)} مرحله`;
+  list.appendChild(counter);
+  for (const ch of CHAPTERS) {
+    const h = document.createElement('h3'); h.className = 'chapter-title'; h.textContent = ch.title; list.appendChild(h);
+    const grid = document.createElement('div'); grid.className = 'levels-grid'; list.appendChild(grid);
+    for (const lv of LEVELS.filter((x) => x.chapter === ch.id)) {
+      const unlocked = progress.unlocked.includes(lv.id);
+      const card = document.createElement('div');
+      card.className = 'level-card' + (unlocked ? '' : ' locked');
+      const best = progress.best[lv.id] ? `بهترین: ${fa(Math.floor(progress.best[lv.id] / 60))}:${fa(String(Math.floor(progress.best[lv.id] % 60)).padStart(2, '0'))}` : 'بدون رکورد';
+      card.innerHTML = unlocked
+        ? `<div class="lc-title">${lv.title}</div><div class="lc-type">${lv.type}</div><div class="lc-best">${best}</div><button class="btn small" data-i="${lv.id}">بازی</button>`
+        : `<div class="lc-title">${lv.title}</div><div class="lc-lock">🔒</div>`;
+      grid.appendChild(card);
+      const btn = card.querySelector('button');
+      if (btn) btn.addEventListener('click', () => { showScreen('screen-menu'); startGame(lv.id); });
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -344,6 +454,12 @@ function findInteraction() {
       consider({ type: 'fusebox', label: hasKey('fuse') ? 'نصب فیوز در جعبهٔ برق' : 'جعبهٔ برق — فیوز لازم است', key: hasKey('fuse') ? 'تعامل' : 'قفل' }, dist + 0.1);
     }
   }
+  // candles
+  for (const c of candles) {
+    if (c.lit) continue;
+    const dx = c.x - px, dz = c.z - pz, dist = Math.hypot(dx, dz);
+    if (dist < c.r && facing(dx, dz, dist)) consider({ type: 'candle', obj: c, label: 'روشن کردن شمع', key: 'تعامل' }, dist + 0.2);
+  }
   // hiding spots
   for (const h of world.hideSpots) {
     const dx = h.pos.x - px, dz = h.pos.z - pz, dist = Math.hypot(dx, dz);
@@ -361,6 +477,15 @@ function onInteract(down) {
   if (it.type === 'unhide') { exitHide(); return; }
   if (it.type === 'pickup') { takePickup(it.obj); return; }
   if (it.type === 'hide') { enterHide(it.obj); return; }
+  if (it.type === 'candle') {
+    it.obj.lit = true; litCandles++;
+    audio.pickup('note'); vibrate(12);
+    showMsg('شمع روشن شد.', 'good', 2200);
+    updateObjective();
+    tryUnlockExit();
+    emitNoise(player.x, player.z, 4);
+    return;
+  }
   if (it.type === 'fusebox') {
     if (!hasKey('fuse')) { audio.doorCreak(world.fuseBox.pos, true, true); showMsg('جعبهٔ برق خالی است. فیوز لازم داری.', 'warn'); emitNoise(player.x, player.z, 5); return; }
     inv.delete('fuse');
@@ -369,6 +494,7 @@ function onInteract(down) {
     vibrate(40);
     showMsg('برق وصل شد! چراغ‌های راهرو با تأخیر روشن شدند...', 'good', 5200);
     refreshObjective();
+    tryUnlockExit();
     emitNoise(player.x, player.z, 16);
     return;
   }
@@ -388,8 +514,7 @@ function onInteract(down) {
     if (d.isExit) {
       holdTarget = d; holdT = 0.001; holdStart = performance.now(); el.hold.classList.remove('hidden');
       return;
-    }
-    openDoor(d);
+    }    openDoor(d);
   }
 }
 
@@ -414,6 +539,7 @@ function takePickup(p) {
     runStats.batteries++;
     player.battery = Math.min(100, player.battery + 45); player.lowWarned = false;
     showMsg('باتری را عوض کردی. چراغ‌قوه دوباره جان گرفت.', 'good');
+    if (levelData().type === 'collect') { collectedCount++; updateObjective(); tryUnlockExit(); }
   } else if (p.kind === 'note') {
     showMsg(p.text, '', 9000);
   } else if (p.kind === 'fuse') {
@@ -422,6 +548,7 @@ function takePickup(p) {
     refreshObjective();
   } else if (p.kind === 'key') {
     inv.add(p.id);
+    if (levelData().type === 'find') { collectedCount++; updateObjective(); tryUnlockExit(); }
     if (p.id === 'libraryKey') showMsg('کلید کتابخانه را برداشتی. درِ کتابخانه در بخش غربی راهرو است.', 'good', 5200);
     if (p.id === 'bedroomKey') showMsg('کلید اتاق خواب را برداشتی. اتاق خواب پدری وسط راهروی شمالی است.', 'good', 5200);
     if (p.id === 'masterKey') { showMsg('کلید اصلی را برداشتی... چیزی در تاریکی بیدار شد!', 'warn', 6000); wakeMonster(); }
@@ -502,6 +629,11 @@ function updateCameraPlaying(dt) {
 
 function stepGame(dt) {
   gameTime += dt;
+  if (levelData().type === 'timer' && levelTimer > 0) {
+    levelTimer -= dt;
+    el.objectiveText.textContent = objectiveText();
+    if (levelTimer <= 0) { levelTimer = 0; die(); return; }
+  }
   world.update(dt);
   updateLightning(dt);
   if (!hiddenSpot) player.update(dt, world); else { player.hidden = true; player.update(dt, world); }
@@ -516,6 +648,18 @@ function stepGame(dt) {
     if (room === 'corridor' && !apparitionDone && !monsterAwake) triggerApparition();
   }
 
+  // secrets
+  for (const s of SECRETS) {
+    if (s.found || s.chapter !== levelData().chapter) continue;
+    if (Math.hypot(player.x - s.x, player.z - s.z) < 1.35) {
+      s.found = true;
+      if (!progress.collectibles.includes(s.id)) progress.collectibles.push(s.id);
+      saveProgress();
+      player.battery = Math.min(100, player.battery + 25); player.lowWarned = false;
+      showMsg('راز پیدا شد! پاداش: باتری اضافی', 'good', 4200);
+      vibrate(25);
+    }
+  }
   // interactions
   currentInteract = findInteraction();
   const promptVisible = !!currentInteract && !hiddenSpot;
@@ -542,8 +686,7 @@ function stepGame(dt) {
   let beamOn = false;
   if (monsterAwake && player.lightOn && player.battery > 0 && !player.hidden) {
     const dx = monster.x - player.x, dz = monster.z - player.z, d = Math.hypot(dx, dz);
-    if (d > 0.1 && d < 12) {
-      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+    if (d > 0.1 && d < 12) {      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
       const ang = Math.acos(clamp((fx * dx + fz * dz) / d, -1, 1));
       if (ang < 0.34 && world.losClear(player.x, player.z, monster.x, monster.z)) beamOn = true;
     }
@@ -715,8 +858,7 @@ function applyTier(name, isAuto = false) {
     if (torch.light.shadow.map) { torch.light.shadow.map.dispose(); torch.light.shadow.map = null; }
   }
   if (world) {
-    world.lights.forEach((L) => { L.light.visible = L.tier <= tier.lights; });
-    if (scene.fog) scene.fog.density = tier.fog;
+    world.lights.forEach((L) => { L.light.visible = L.tier <= tier.lights; });    if (scene.fog) scene.fog.density = tier.fog;
   }
   if (scene) scene.environment = tier.env ? envTex : null;
   // extra flashlight effects are hidden on the lowest tier (the light itself stays)
