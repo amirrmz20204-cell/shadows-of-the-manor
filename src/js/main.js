@@ -273,6 +273,7 @@ function applyChapterTheme() {
 }
 
 function resetLevel() {
+
   const ld = levelData();
   gameTime = 0; runStats = { batteries: 0, hides: 0, chased: 0 };
   objIndex = 0; inv = new Set();
@@ -314,6 +315,7 @@ function resetLevel() {
   applyChapterTheme();
   updateTorchFx(0);
   updateHud(0);
+
   updateObjective(false);
   showMsg(chapterData().title + ' — ' + ld.title, 'good', 4200);
   setTimeout(() => { if (state === 'playing' || state === 'menu') showMsg(ld.story, '', 5200); }, 900);
@@ -342,7 +344,8 @@ function pauseGame() {
   player.unlockPointer();
   audio.suspend();
   interactHeld = false; holdT = 0; holdTarget = null; holdStart = 0;
-  showScreen('screen-pause');}
+  showScreen('screen-pause');
+}
 function resumeGame() {
   if (state !== 'paused') return;
   state = 'playing';
@@ -441,6 +444,7 @@ function findInteraction() {
     if (dist > 2.3 || !facing(dx, dz, dist)) continue;
     if (d.isExit) {
       if (d.locked) consider({ type: 'door', obj: d, label: hasKey('masterKey') ? 'باز کردن درِ اصلی (نگه دار)' : 'درِ اصلی قفل است — کلید اصلی لازم است', key: hasKey('masterKey') ? 'نگه دار' : 'قفل' }, dist);
+      else consider({ type: 'door', obj: d, label: 'باز کردن درِ اصلی (نگه دار)', key: 'نگه دار' }, dist);
     } else if (d.locked) {
       consider({ type: 'door', obj: d, label: hasKey(d.lock) ? 'باز کردن درِ ' + d.label + ' با ' + KEY_NAMES[d.lock] : 'درِ ' + d.label + ' قفل است — ' + KEY_NAMES[d.lock] + ' لازم است', key: hasKey(d.lock) ? 'تعامل' : 'قفل' }, dist);
     } else {
@@ -638,7 +642,6 @@ function stepGame(dt) {
   updateLightning(dt);
   if (!hiddenSpot) player.update(dt, world); else { player.hidden = true; player.update(dt, world); }
   updateCameraPlaying(dt);
-
   // room tracking
   const cell = world.cellAt(player.x, player.z);
   const room = cell && cell.room;
@@ -647,7 +650,6 @@ function stepGame(dt) {
     if (!seenRooms.has(room)) { seenRooms.add(room); showMsg(world.R[room].label, '', 2400); }
     if (room === 'corridor' && !apparitionDone && !monsterAwake) triggerApparition();
   }
-
   // secrets
   for (const s of SECRETS) {
     if (s.found || s.chapter !== levelData().chapter) continue;
@@ -667,7 +669,6 @@ function stepGame(dt) {
   el.crosshair.classList.toggle('active', !!currentInteract);
   if (promptVisible) { el.promptKey.textContent = currentInteract.key; el.promptText.textContent = currentInteract.label; }
   el.hiddenOverlay.classList.toggle('hidden', !hiddenSpot);
-
   // hold-to-open the front door
   if (holdTarget && interactHeld && state === 'playing') {
     holdT = (performance.now() - holdStart) / 1000;
@@ -681,25 +682,23 @@ function stepGame(dt) {
       return;
     }
   } else if (!holdTarget) { el.hold.classList.add('hidden'); }
-
   // beam check (flashlight pointed at the monster)
   let beamOn = false;
   if (monsterAwake && player.lightOn && player.battery > 0 && !player.hidden) {
     const dx = monster.x - player.x, dz = monster.z - player.z, d = Math.hypot(dx, dz);
-    if (d > 0.1 && d < 12) {      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+    if (d > 0.1 && d < 12) {
+      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
       const ang = Math.acos(clamp((fx * dx + fz * dz) / d, -1, 1));
       if (ang < 0.34 && world.losClear(player.x, player.z, monster.x, monster.z)) beamOn = true;
     }
   }
   player.beamOn = beamOn;
-
   // monster
   if (monsterAwake) {
     monster.update(dt, { x: player.x, z: player.z }, {
       camYaw: player.yaw, eyeY: player.eyeY, hidden: player.hidden, crouch: player.crouch, beamOn, lightOn: player.lightOn, difficulty: settings.difficulty,
     });
     if (state !== 'playing') return; // attack started
-    // hidden players get found if the monster saw them hide
     if (hiddenSpot && hideKnown && monster.dist < 1.9) {
       monster.state = 'attack'; monster.attackT = 0; monster.mouth.visible = true;
       audio.scream(); onMonsterAttack();
@@ -709,7 +708,8 @@ function stepGame(dt) {
     if (monster.state !== 'chase' && monster.state !== 'search') wasChasing = false;
     if (monster.state === 'stun' && !wasStunned) { wasStunned = true; showMsg('نور او را عقب راند! حالا وقت فرار است.', 'good', 3600); }
     if (monster.state !== 'stun') wasStunned = false;
-  }
+    }
+
   // apparition
   if (monster.ghost && monster.ghost.visible) {
     monster.ghostT -= dt;
@@ -738,7 +738,6 @@ function stepGame(dt) {
   audio.update(dt, { x: player.x, y: player.eyeY, z: player.z, yaw: player.yaw, fear: Math.max(fear, player.hidden && monsterAwake ? 0.4 : 0), chase: monsterAwake && monster.state === 'chase' ? 1 : 0 });
   updateHud(dt);
 }
-
 function onMonsterAttack() {
   if (state !== 'playing') return;
   state = 'jumpscare'; jsT = 0;
