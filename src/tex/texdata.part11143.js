@@ -1,1 +1,0 @@
-!  door: \"data:image/webp;base64,UklGRhR7AABXRUJQVlA4IAh7AACwSwKdASoAAgACPpVEm0olo6ItqNMb6bASiWlrSbWaHZoawJfsN9zV3HgE0DMgbPctwpJANhIDnP6Jrn/k4v/YG7/nu/P+v9//70N+aePX6X11/pXvn/0ntBXi7V/xl/79hXbT/Kf6HoU/vP+q9Pv+/uk+p8yC/L/Z87/3D1
