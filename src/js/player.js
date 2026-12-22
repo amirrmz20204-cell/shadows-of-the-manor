@@ -302,7 +302,7 @@ export class Player {
         level = (0.35 + 0.65 * (this.battery / 15)) * (this._fl ?? 1);
       } else level = 1;
     }
-    this.torchLevel += (level - this.torchLevel) * Math.min(1, dt * 8);
+    this.torchLevel += (level - this.torchLevel) * Math.min(1, dt * 22);
     if (this.torch && this.torch.light) this.torch.light.intensity = this.torch.base * this.torchLevel;
   }
 }
