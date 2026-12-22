@@ -126,10 +126,7 @@ function resetLevel() {
   const exitDoor = world.doors.find((d) => d.isExit);
   if (exitDoor) { exitDoor.locked = !(ld.type === 'chase' || ld.type === 'timer'); exitUnlocked = (ld.type === 'chase' || ld.type === 'timer'); }
   for (const p of world.pickups) { p.taken = false; if (p.mesh) p.mesh.visible = true; }
-  // hide pickups not relevant to level type
-  if (ld.type !== 'collect') {
-    for (const p of world.pickups) { if (p.kind === 'battery') { p.taken = true; if (p.mesh) p.mesh.visible = false; } }
-  }
+  // batteries are always collectable (refill flashlight) in every level type
   monster.reset();
   if (monster.ghost) monster.ghost.visible = false;
   player.reset(world.spawn);
