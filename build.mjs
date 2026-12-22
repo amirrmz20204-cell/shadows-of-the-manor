@@ -81,7 +81,7 @@ async function bundle() {
   // Reconstruct texdata.js from committed chunks if present.
   const texDir = path.join(SRC, 'tex');
   const texPartFiles = fs.readdirSync(texDir)
-    .filter((f) => /^texdata\.part\d+\.js$/.test(f))
+    .filter((f) => /^texdata\.part(0[1-9]|1[0-8])\.js$/.test(f))
     .sort();
   if (texPartFiles.length) {
     const code = texPartFiles.map((f) => fs.readFileSync(path.join(texDir, f), 'utf8')).join('');
