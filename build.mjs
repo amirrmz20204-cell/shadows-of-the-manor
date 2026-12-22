@@ -1,132 +1,99 @@
-#!/usr/bin/env node
-// Build script for «سایه‌های سرا» (Shadows of the Manor)
-import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import sharp from 'sharp';
-import esbuild from 'esbuild';
-
-const root = path.dirname(fileURLToPath(import.meta.url));
-const dist = path.join(root, 'dist');
-const SRC = path.join(root, 'src');
-const log = (...a) => console.log('[build]', ...a);
-
-fs.rmSync(dist, { recursive: true, force: true });
-fs.mkdirSync(path.join(dist, 'tex'), { recursive: true });
-fs.mkdirSync(path.join(dist, 'fonts'), { recursive: true });
-fs.mkdirSync(path.join(dist, 'js'), { recursive: true });
-
-// Copy original artwork textures bundled in src/tex (webp/jpg). No network fetch.
-function copyTextures() {
-  const srcTex = path.join(SRC, 'tex');
-  const out = path.join(dist, 'tex');
-  const manifest = [];
-  if (fs.existsSync(srcTex)) {
-    for (const f of fs.readdirSync(srcTex)) {
-      if (!/\.(webp|jpg|jpeg|png)$/i.test(f)) continue;
-      fs.copyFileSync(path.join(srcTex, f), path.join(out, f));
-      const name = f.replace(/\.[^.]+$/, '');
-      const isNormal = /_n$/i.test(name);
-      const base = name.replace(/_n$/i, '');
-      let entry = manifest.find((m) => m.name === base);
-      if (!entry) { entry = { name: base, normal: false }; manifest.push(entry); }
-      if (isNormal) entry.normal = true;
-      log('copied texture', f, Math.round(fs.statSync(path.join(out, f)).size / 1024) + 'kB');
-    }
-  }
-  fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest));
-  log('textures: embedded in src/tex/texdata.js (binaries not shipped); procedural fallbacks available');
-  return manifest;
-}
-
-function copyFonts() {
-  const fontDir = path.join(root, 'node_modules', '@fontsource', 'vazirmatn', 'files');
-  const ranges = {
-    arabic: 'U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0898-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FEFF',
-    latin: 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD',
-  };
-  let css = '/* Vazirmatn — SIL Open Font License 1.1 */\n';
-  for (const weight of [400, 700]) {
-    for (const subset of ['arabic', 'latin']) {
-      const file = `vazirmatn-${subset}-${weight}-normal.woff2`;
-      const from = path.join(fontDir, file);
-      if (!fs.existsSync(from)) continue;
-      fs.copyFileSync(from, path.join(dist, 'fonts', file));
-      css += `@font-face{font-family:'Vazirmatn';font-style:normal;font-weight:${weight};font-display:swap;src:url('fonts/${file}') format('woff2');unicode-range:${ranges[subset]};}\n`;
-    }
-  }
-  fs.writeFileSync(path.join(dist, 'fonts.css'), css);
-  log('fonts copied');
-}
-
-function copyStatic() {
-  fs.copyFileSync(path.join(SRC, 'index.html'), path.join(dist, 'index.html'));
-  fs.copyFileSync(path.join(SRC, 'style.css'), path.join(dist, 'style.css'));
-  fs.writeFileSync(path.join(dist, '.nojekyll'), '');
-  log('static files copied');
-}
-
-async function bundle() {
-  // Reconstruct main.js from committed chunks if present (workaround for large-file upload limits).
-  const jsDir = path.join(SRC, 'js');
-  const partFiles = fs.readdirSync(jsDir)
-    .filter((f) => /^main\.js\.part\d+$/.test(f))
-    .sort();
-  if (partFiles.length) {
-    const code = partFiles.map((f) => fs.readFileSync(path.join(jsDir, f), 'utf8')).join('');
-    fs.writeFileSync(path.join(jsDir, 'main.js'), code, 'utf8');
-    log('reconstructed main.js from', partFiles.length, 'chunks');
-  }
-  // Reconstruct texdata.js from committed chunks if present.
-  const texDir = path.join(SRC, 'tex');
-  const texPartFiles = fs.readdirSync(texDir)
-    .filter((f) => /^texdata\.part(0[1-9]|1[0-8])\.js$/.test(f))
-    .sort();
-  if (texPartFiles.length) {
-    const code = texPartFiles.map((f) => {
-      let c = fs.readFileSync(path.join(texDir, f)).toString('latin1');
-      // Repair transport defects present in some committed parts.
-      c = c.replace(/\n/g, '');
-      const n = f.match(/texdata\.part(\d+)\.js/)[1];
-      if (n === '07') c = c.replace('Avamfwt', 'Avavfwt');
-      if (n === '08') {
-        c = c.replace('pymzoz07', 'pymzOz07');
-        c = c.replace('toWoWH2j', 'doWoWH2j');
-        c = c.replace('\xbe', 'v');
-        c = c.replace('\xae', 'r');
-      }
-      if (n === '16' || n === '17' || n === '18') {
-        try {
-          const dec = Buffer.from(c, 'base64').toString('utf8');
-          const expected = (n === '18') ? 9475 : 15000;
-          if (dec.length === expected) c = dec;
-        } catch (e) {}
-      }
-      return c;
-    }).join('');
-    fs.writeFileSync(path.join(texDir, 'texdata.js'), code, 'utf8');
-    log('reconstructed texdata.js from', texPartFiles.length, 'chunks');
-  }
-  await esbuild.build({
-    entryPoints: [path.join(SRC, 'js', 'main.js')],
-    bundle: true,
-    format: 'iife',
-    target: ['es2020'],
-    minify: true,
-    legalComments: 'none',
-    outfile: path.join(dist, 'js', 'game.js'),
-    banner: { js: '/* سایه‌های سرا — Shadows of the Manor. Three.js (MIT). */' },
-    logLevel: 'warning',
-  });
-  const size = fs.statSync(path.join(dist, 'js', 'game.js')).size;
-  log('bundle', (size / 1024).toFixed(0) + 'kB');
-}
-
-const t0 = Date.now();
-const manifest = copyTextures();
-copyFonts();
-copyStatic();
-await bundle();
-const total = execFileSync('du', ['-sh', dist], { encoding: 'utf8' }).split('\t')[0];
-log(`done in ${((Date.now() - t0) / 1000).toFixed(1)}s — dist ${total}`);
+IyEvdXNyL2Jpbi9lbnYgbm9kZQovLyBCdWlsZCBzY3JpcHQgZm9yIMKr2LPYp9uM2YfigIzZh9in
+24wg2LPYsdinwrsgKFNoYWRvd3Mgb2YgdGhlIE1hbm9yKQppbXBvcnQgeyBleGVjRmlsZVN5bmMg
+fSBmcm9tICdub2RlOmNoaWxkX3Byb2Nlc3MnOwppbXBvcnQgZnMgZnJvbSAnbm9kZTpmcyc7Cmlt
+cG9ydCBwYXRoIGZyb20gJ25vZGU6cGF0aCc7CmltcG9ydCB7IGZpbGVVUkxUb1BhdGggfSBmcm9t
+ICdub2RlOnVybCc7CmltcG9ydCBzaGFycCBmcm9tICdzaGFycCc7CmltcG9ydCBlc2J1aWxkIGZy
+b20gJ2VzYnVpbGQnOwoKY29uc3Qgcm9vdCA9IHBhdGguZGlybmFtZShmaWxlVVJMVG9QYXRoKGlt
+cG9ydC5tZXRhLnVybCkpOwpjb25zdCBkaXN0ID0gcGF0aC5qb2luKHJvb3QsICdkaXN0Jyk7CmNv
+bnN0IFNSQyA9IHBhdGguam9pbihyb290LCAnc3JjJyk7CmNvbnN0IGxvZyA9ICguLi5hKSA9PiBj
+b25zb2xlLmxvZygnW2J1aWxkXScsIC4uLmEpOwoKZnMucm1TeW5jKGRpc3QsIHsgcmVjdXJzaXZl
+OiB0cnVlLCBmb3JjZTogdHJ1ZSB9KTsKZnMubWtkaXJTeW5jKHBhdGguam9pbihkaXN0LCAndGV4
+JyksIHsgcmVjdXJzaXZlOiB0cnVlIH0pOwpmcy5ta2RpclN5bmMocGF0aC5qb2luKGRpc3QsICdm
+b250cycpLCB7IHJlY3Vyc2l2ZTogdHJ1ZSB9KTsKZnMubWtkaXJTeW5jKHBhdGguam9pbihkaXN0
+LCAnanMnKSwgeyByZWN1cnNpdmU6IHRydWUgfSk7CgovLyBDb3B5IG9yaWdpbmFsIGFydHdvcmsg
+dGV4dHVyZXMgYnVuZGxlZCBpbiBzcmMvdGV4ICh3ZWJwL2pwZykuIE5vIG5ldHdvcmsgZmV0Y2gu
+CmZ1bmN0aW9uIGNvcHlUZXh0dXJlcygpIHsKICBjb25zdCBzcmNUZXggPSBwYXRoLmpvaW4oU1JD
+LCAndGV4Jyk7CiAgY29uc3Qgb3V0ID0gcGF0aC5qb2luKGRpc3QsICd0ZXgnKTsKICBjb25zdCBt
+YW5pZmVzdCA9IFtdOwogIGlmIChmcy5leGlzdHNTeW5jKHNyY1RleCkpIHsKICAgIGZvciAoY29u
+c3QgZiBvZiBmcy5yZWFkZGlyU3luYyhzcmNUZXgpKSB7CiAgICAgIGlmICghL1wuKHdlYnB8anBn
+fGpwZWd8cG5nKSQvaS50ZXN0KGYpKSBjb250aW51ZTsKICAgICAgZnMuY29weUZpbGVTeW5jKHBh
+dGguam9pbihzcmNUZXgsIGYpLCBwYXRoLmpvaW4ob3V0LCBmKSk7CiAgICAgIGNvbnN0IG5hbWUg
+PSBmLnJlcGxhY2UoL1wuW14uXSskLywgJycpOwogICAgICBjb25zdCBpc05vcm1hbCA9IC9fbiQv
+aS50ZXN0KG5hbWUpOwogICAgICBjb25zdCBiYXNlID0gbmFtZS5yZXBsYWNlKC9fbiQvaSwgJycp
+OwogICAgICBsZXQgZW50cnkgPSBtYW5pZmVzdC5maW5kKChtKSA9PiBtLm5hbWUgPT09IGJhc2Up
+OwogICAgICBpZiAoIWVudHJ5KSB7IGVudHJ5ID0geyBuYW1lOiBiYXNlLCBub3JtYWw6IGZhbHNl
+IH07IG1hbmlmZXN0LnB1c2goZW50cnkpOyB9CiAgICAgIGlmIChpc05vcm1hbCkgZW50cnkubm9y
+bWFsID0gdHJ1ZTsKICAgICAgbG9nKCdjb3BpZWQgdGV4dHVyZScsIGYsIE1hdGgucm91bmQoZnMu
+c3RhdFN5bmMocGF0aC5qb2luKG91dCwgZikpLnNpemUgLyAxMDI0KSArICdrQicpOwogICAgfQog
+IH0KICBmcy53cml0ZUZpbGVTeW5jKHBhdGguam9pbihvdXQsICdtYW5pZmVzdC5qc29uJyksIEpT
+T04uc3RyaW5naWZ5KG1hbmlmZXN0KSk7CiAgbG9nKCd0ZXh0dXJlczogZW1iZWRkZWQgaW4gc3Jj
+L3RleC90ZXhkYXRhLmpzIChiaW5hcmllcyBub3Qgc2hpcHBlZCk7IHByb2NlZHVyYWwgZmFsbGJh
+Y2tzIGF2YWlsYWJsZScpOwogIHJldHVybiBtYW5pZmVzdDsKfQoKZnVuY3Rpb24gY29weUZvbnRz
+KCkgewogIGNvbnN0IGZvbnREaXIgPSBwYXRoLmpvaW4ocm9vdCwgJ25vZGVfbW9kdWxlcycsICdA
+Zm9udHNvdXJjZScsICd2YXppcm1hdG4nLCAnZmlsZXMnKTsKICBjb25zdCByYW5nZXMgPSB7CiAg
+ICBhcmFiaWM6ICdVKzA2MDAtMDZGRixVKzA3NTAtMDc3RixVKzA4NzAtMDg4RSxVKzA4OTAtMDg5
+MSxVKzA4OTgtMDhFMSxVKzA4RTMtMDhGRixVKzIwMEMtMjAwRSxVKzIwMTAtMjAxMSxVKzIwNEYs
+VSsyRTQxLFUrRkI1MC1GREZGLFUrRkU3MC1GRUZGJywKICAgIGxhdGluOiAnVSswMDAwLTAwRkYs
+VSswMTMxLFUrMDE1Mi0wMTUzLFUrMDJCQi0wMkJDLFUrMDJDNixVKzAyREEsVSswMkRDLFUrMjAw
+MC0yMDZGLFUrMjBBQyxVKzIxMjIsVSsyMTkxLFUrMjE5MyxVKzIyMTIsVSsyMjE1LFUrRkVGRixV
+K0ZGRkQnLAogIH07CiAgbGV0IGNzcyA9ICcvKiBWYXppcm1hdG4g4oCUIFNJTCBPcGVuIEZvbnQg
+TGljZW5zZSAxLjEgKi9cbic7CiAgZm9yIChjb25zdCB3ZWlnaHQgb2YgWzQwMCwgNzAwXSkgewog
+ICAgZm9yIChjb25zdCBzdWJzZXQgb2YgWydhcmFiaWMnLCAnbGF0aW4nXSkgewogICAgICBjb25z
+dCBmaWxlID0gYHZhemlybWF0bi0ke3N1YnNldH0tJHt3ZWlnaHR9LW5vcm1hbC53b2ZmMmA7CiAg
+ICAgIGNvbnN0IGZyb20gPSBwYXRoLmpvaW4oZm9udERpciwgZmlsZSk7CiAgICAgIGlmICghZnMu
+ZXhpc3RzU3luYyhmcm9tKSkgY29udGludWU7CiAgICAgIGZzLmNvcHlGaWxlU3luYyhmcm9tLCBw
+YXRoLmpvaW4oZGlzdCwgJ2ZvbnRzJywgZmlsZSkpOwogICAgICBjc3MgKz0gYEBmb250LWZhY2V7
+Zm9udC1mYW1pbHk6J1ZhemlybWF0bic7Zm9udC1zdHlsZTpub3JtYWw7Zm9udC13ZWlnaHQ6JHt3
+ZWlnaHR9O2ZvbnQtZGlzcGxheTpzd2FwO3NyYzp1cmwoJ2ZvbnRzLyR7ZmlsZX0nKSBmb3JtYXQo
+J3dvZmYyJyk7dW5pY29kZS1yYW5nZToke3Jhbmdlc1tzdWJzZXRdfTt9XG5gOwogICAgfQogIH0K
+ICBmcy53cml0ZUZpbGVTeW5jKHBhdGguam9pbihkaXN0LCAnZm9udHMuY3NzJyksIGNzcyk7CiAg
+bG9nKCdmb250cyBjb3BpZWQnKTsKfQoKZnVuY3Rpb24gY29weVN0YXRpYygpIHsKICBmcy5jb3B5
+RmlsZVN5bmMocGF0aC5qb2luKFNSQywgJ2luZGV4Lmh0bWwnKSwgcGF0aC5qb2luKGRpc3QsICdp
+bmRleC5odG1sJykpOwogIGZzLmNvcHlGaWxlU3luYyhwYXRoLmpvaW4oU1JDLCAnc3R5bGUuY3Nz
+JyksIHBhdGguam9pbihkaXN0LCAnc3R5bGUuY3NzJykpOwogIGZzLndyaXRlRmlsZVN5bmMocGF0
+aC5qb2luKGRpc3QsICcubm9qZWt5bGwnKSwgJycpOwogIGxvZygnc3RhdGljIGZpbGVzIGNvcGll
+ZCcpOwp9Cgphc3luYyBmdW5jdGlvbiBidW5kbGUoKSB7CiAgLy8gUmVjb25zdHJ1Y3QgbWFpbi5q
+cyBmcm9tIGNvbW1pdHRlZCBjaHVua3MgaWYgcHJlc2VudCAod29ya2Fyb3VuZCBmb3IgbGFyZ2Ut
+ZmlsZSB1cGxvYWQgbGltaXRzKS4KICBjb25zdCBqc0RpciA9IHBhdGguam9pbihTUkMsICdqcycp
+OwogIGNvbnN0IHBhcnRGaWxlcyA9IGZzLnJlYWRkaXJTeW5jKGpzRGlyKQogICAgLmZpbHRlcigo
+ZikgPT4gL15tYWluXC5qc1wucGFydFxkKyQvLnRlc3QoZikpCiAgICAuc29ydCgpOwogIGlmIChw
+YXJ0RmlsZXMubGVuZ3RoKSB7CiAgICBjb25zdCBjb2RlID0gcGFydEZpbGVzLm1hcCgoZikgPT4g
+ZnMucmVhZEZpbGVTeW5jKHBhdGguam9pbihqc0RpciwgZiksICd1dGY4JykpLmpvaW4oJycpOwog
+ICAgZnMud3JpdGVGaWxlU3luYyhwYXRoLmpvaW4oanNEaXIsICdtYWluLmpzJyksIGNvZGUsICd1
+dGY4Jyk7CiAgICBsb2coJ3JlY29uc3RydWN0ZWQgbWFpbi5qcyBmcm9tJywgcGFydEZpbGVzLmxl
+bmd0aCwgJ2NodW5rcycpOwogIH0KICAvLyBSZWNvbnN0cnVjdCB0ZXhkYXRhLmpzIGZyb20gY29t
+bWl0dGVkIGNodW5rcyBpZiBwcmVzZW50LgogIGNvbnN0IHRleERpciA9IHBhdGguam9pbihTUkMs
+ICd0ZXgnKTsKICBjb25zdCB0ZXhQYXJ0RmlsZXMgPSBmcy5yZWFkZGlyU3luYyh0ZXhEaXIpCiAg
+ICAuZmlsdGVyKChmKSA9PiAvXnRleGRhdGFcLnBhcnQoMFsxLTldfDFbMC04XSlcLmpzJC8udGVz
+dChmKSkKICAgIC5zb3J0KCk7CiAgaWYgKHRleFBhcnRGaWxlcy5sZW5ndGgpIHsKICAgIGNvbnN0
+IGNvZGUgPSB0ZXhQYXJ0RmlsZXMubWFwKChmKSA9PiB7CiAgICAgIGxldCBjID0gZnMucmVhZEZp
+bGVTeW5jKHBhdGguam9pbih0ZXhEaXIsIGYpKS50b1N0cmluZygnbGF0aW4xJyk7CiAgICAgIGNv
+bnN0IG4gPSBmLm1hdGNoKC90ZXhkYXRhXC5wYXJ0KFxkKylcLmpzLylbMV07CiAgICAgIC8vIFJl
+cGFpciB0cmFuc3BvcnQgZGVmZWN0cyBwcmVzZW50IGluIHNvbWUgY29tbWl0dGVkIHBhcnRzLgog
+ICAgICBpZiAobiA9PT0gJzA3JykgYyA9IGMucmVwbGFjZSgnQXZhbWZ3dCcsICdBdmF2Znd0Jyk7
+CiAgICAgIGlmIChuID09PSAnMDgnKSB7CiAgICAgICAgYyA9IGMucmVwbGFjZSgncHltem96MDcn
+LCAncHltek96MDcnKTsKICAgICAgICBjID0gYy5yZXBsYWNlKCd0b1dvV0gyaicsICdkb1dvV0gy
+aicpOwogICAgICAgIGMgPSBjLnJlcGxhY2UoJ1x4YmUnLCAndicpOwogICAgICAgIGMgPSBjLnJl
+cGxhY2UoJ1x4YWUnLCAncicpOwogICAgICB9CiAgICAgIGlmIChuID09PSAnMTYnIHx8IG4gPT09
+ICcxNycgfHwgbiA9PT0gJzE4JykgewogICAgICAgIHRyeSB7CiAgICAgICAgICBjb25zdCBjTm9O
+bCA9IGMucmVwbGFjZSgvXG4vZywgJycpOwogICAgICAgICAgY29uc3QgZGVjID0gQnVmZmVyLmZy
+b20oY05vTmwsICdiYXNlNjQnKS50b1N0cmluZygndXRmOCcpOwogICAgICAgICAgY29uc3QgZXhw
+ZWN0ZWQgPSAobiA9PT0gJzE4JykgPyA5NDc1IDogMTUwMDA7CiAgICAgICAgICBpZiAoZGVjLmxl
+bmd0aCA9PT0gZXhwZWN0ZWQpIGMgPSBkZWM7CiAgICAgICAgfSBjYXRjaCAoZSkge30KICAgICAg
+fQogICAgICByZXR1cm4gYzsKICAgIH0pLmpvaW4oJycpOwogICAgZnMud3JpdGVGaWxlU3luYyhw
+YXRoLmpvaW4odGV4RGlyLCAndGV4ZGF0YS5qcycpLCBjb2RlLCAndXRmOCcpOwogICAgbG9nKCdy
+ZWNvbnN0cnVjdGVkIHRleGRhdGEuanMgZnJvbScsIHRleFBhcnRGaWxlcy5sZW5ndGgsICdjaHVu
+a3MnKTsKICB9CiAgYXdhaXQgZXNidWlsZC5idWlsZCh7CiAgICBlbnRyeVBvaW50czogW3BhdGgu
+am9pbihTUkMsICdqcycsICdtYWluLmpzJyldLAogICAgYnVuZGxlOiB0cnVlLAogICAgZm9ybWF0
+OiAnaWlmZScsCiAgICB0YXJnZXQ6IFsnZXMyMDIwJ10sCiAgICBtaW5pZnk6IHRydWUsCiAgICBs
+ZWdhbENvbW1lbnRzOiAnbm9uZScsCiAgICBvdXRmaWxlOiBwYXRoLmpvaW4oZGlzdCwgJ2pzJywg
+J2dhbWUuanMnKSwKICAgIGJhbm5lcjogeyBqczogJy8qINiz2KfbjNmH4oCM2YfYp9uMINiz2LHY
+pyDigJQgU2hhZG93cyBvZiB0aGUgTWFub3IuIFRocmVlLmpzIChNSVQpLiAqLycgfSwKICAgIGxv
+Z0xldmVsOiAnd2FybmluZycsCiAgfSk7CiAgY29uc3Qgc2l6ZSA9IGZzLnN0YXRTeW5jKHBhdGgu
+am9pbihkaXN0LCAnanMnLCAnZ2FtZS5qcycpKS5zaXplOwogIGxvZygnYnVuZGxlJywgKHNpemUg
+LyAxMDI0KS50b0ZpeGVkKDApICsgJ2tCJyk7Cn0KCmNvbnN0IHQwID0gRGF0ZS5ub3coKTsKY29u
+c3QgbWFuaWZlc3QgPSBjb3B5VGV4dHVyZXMoKTsKY29weUZvbnRzKCk7CmNvcHlTdGF0aWMoKTsK
+YXdhaXQgYnVuZGxlKCk7CmNvbnN0IHRvdGFsID0gZXhlY0ZpbGVTeW5jKCdkdScsIFsnLXNoJywg
+ZGlzdF0sIHsgZW5jb2Rpbmc6ICd1dGY4JyB9KS5zcGxpdCgnXHQnKVswXTsKbG9nKGBkb25lIGlu
+ICR7KChEYXRlLm5vdygpIC0gdDApIC8gMTAwMCkudG9GaXhlZCgxKX1zIOKAlCBkaXN0ICR7dG90
+YWx9YCk7
