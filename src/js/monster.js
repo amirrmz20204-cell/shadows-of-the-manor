@@ -214,7 +214,7 @@ export class Monster {
       }
       case 'chase': {
         this._setTarget(P.x, P.z);
-        speed = 3.35 * diffMult * (info.beamOn ? 0.6 : 1) * (this.enraged ? 1.1 : 1);
+        speed = 3.7 * diffMult * (info.beamOn ? 0.6 : 1) * (this.enraged ? 1.15 : 1);
         break;
       }
       case 'search': {
@@ -224,7 +224,7 @@ export class Monster {
         break;
       }
       case 'investigate': {
-        speed = 2.15;
+        speed = 2.4;
         if (this.target && Math.hypot(this.target.x - this.x, this.target.z - this.z) < 1.0) {
           this.waitT += dt; this.lookT -= dt;
           if (this.lookT <= 0) { this.lookT = 1.1; this.yaw += (Math.random() - 0.5) * 2.0; }
@@ -233,7 +233,7 @@ export class Monster {
         break;
       }
       case 'patrol': {
-        speed = this.enraged ? 2.0 : 1.45;
+        speed = this.enraged ? 2.2 : 1.55;
         if (!this.target) {
           this.waitT -= dt;
           if (this.waitT <= 0) {
