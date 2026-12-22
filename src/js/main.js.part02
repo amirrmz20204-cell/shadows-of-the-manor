@@ -1,39 +1,11 @@
-p;
-  renderer.autoClear = true;
-}
-
-function makeComposer(t) {
-  disposComposer();
-  if (!t.grade) return;
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  if (t.bloom) {
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(W(), H()), 0.34, 0.55, 0.86);
-    composer.addPass(bloomPass);
-  }
-  gradePass = new ShaderPass(GradeShader);
-  composer.addPass(gradePass);
-  composer.addPass(new OutputPass());
-  composer.setPixelRatio(renderer.getPixelRatio());
-  composer.setSize(W(), H());
-}
-function disposComposer() {
-  if (!composer) return;
-  for (const p of composer.passes) if (p.dispose) p.dispose();
-  if (composer.renderTarget1) composer.renderTarget1.dispose();
-  if (composer.renderTarget2) composer.renderTarget2.dispose();
-  composer = null; gradePass = null; bloomPass = null;
-}
-
-function buildTorch() { torch = buildTorchRig(camera, tier, tier.shadow); }
-function updateTorchFx(level) { applyTorchFx(torch, tier, level); }
-function updateLightning(dt, force = false) { if (weather) weather.update(dt, force); }
-
-// ---------------------------------------------------------------------------
-// Game state
-// ---------------------------------------------------------------------------
-let state = 'boot';
 let gameTime = 0, runStats = { batteries: 0, hides: 0, chased: 0 };
+let currentLevel = 0;
+let levelTimer = 0;
+let levelTarget = 1;
+let litCandles = 0;
+let collectedCount = 0;
+let exitUnlocked = false;
+let candles = [];
 let objIndex = 0, inv = new Set();
 let hiddenSpot = null, hideBlend = 0, hideKnown = false;
 let holdT = 0, holdTarget = null, holdStart = 0, interactHeld = false;
@@ -50,6 +22,35 @@ const OBJ = [
   'با کلید اصلی خودت را به درِ اصلی برسان و فرار کن!',
 ];
 const KEY_NAMES = { libraryKey: 'کلید کتابخانه', bedroomKey: 'کلید اتاق خواب', masterKey: 'کلید اصلی' };
+const SECRETS = [
+  { id: 's0', chapter: 0, x: 6.2, z: 6.4 },
+  { id: 's1', chapter: 1, x: 40.2, z: 6.4 },
+  { id: 's2', chapter: 2, x: 6.2, z: 31.6 },
+  { id: 's3', chapter: 3, x: 40.2, z: 31.6 },
+  { id: 's4', chapter: 4, x: 24.0, z: 4.6 },
+];
+for (const s of SECRETS) s.found = (progress.collectibles || []).includes(s.id);
+
+function levelData() { return LEVELS[currentLevel] || LEVELS[0]; }
+function chapterData() { const ld = levelData(); return CHAPTERS[ld.chapter] || CHAPTERS[0]; }
+function diffMult() { const d = settings.difficulty; return d === 'easy' ? 0.75 : d === 'hard' ? 1.45 : 1.0; }
+function objectiveText() {
+  const ld = levelData();
+  if (ld.type === 'find') return `کلیدها را پیدا کن: ${fa(collectedCount)}/${fa(levelTarget)}`;
+  if (ld.type === 'collect') return `وسایل را جمع کن: ${fa(collectedCount)}/${fa(levelTarget)}`;
+  if (ld.type === 'power') return world.fuseInstalled ? 'به سمت خروج برو' : 'فیوز را در جعبهٔ برق نصب کن';
+  if (ld.type === 'candles') return `شمع‌ها را روشن کن: ${fa(litCandles)}/${fa(levelTarget)}`;
+  if (ld.type === 'chase') return 'از سایه فرار کن و به خروج برس';
+  if (ld.type === 'timer') return `قبل از پایان وقت به خروج برس: ${fa(Math.ceil(levelTimer))} ثانیه`;
+  return 'به خروج برس';
+}
+function updateObjective(announce = false) {
+  const txt = objectiveText();
+  if (el.objectiveText.textContent === txt) return;
+  el.objectiveText.textContent = txt;
+  el.objective.classList.remove('flash'); void el.objective.offsetWidth; el.objective.classList.add('flash');
+  if (announce) showMsg('هدف: ' + txt, 'good', 4200);
+}
 
 function vibrate(pattern) { if (settings.vibrate && navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) { /* ignore */ } } }
 
@@ -61,29 +62,73 @@ function showMsg(text, cls = '', dur = 4200) {
   setTimeout(() => { m.classList.add('out'); setTimeout(() => m.remove(), 650); }, dur);
 }
 function refreshObjective(announce = true) {
-  const has = (id) => inv.has(id);
-  const opened = (id) => { const d = world.doors.find((q) => q.id === id); return !!(d && d.opened); };
-  let i = 0;
-  if (monsterAwake || has('masterKey')) i = 5;
-  else if (has('bedroomKey') || opened('bedroomDoor')) i = 4;
-  else if (has('libraryKey') || opened('libraryDoor')) i = 3;
-  else if (world.fuseInstalled) i = 2;
-  else if (has('fuse')) i = 1;
-  if (i === objIndex && el.objectiveText.textContent) return;
-  objIndex = i;
-  el.objectiveText.textContent = OBJ[i];
-  el.objective.classList.remove('flash'); void el.objective.offsetWidth; el.objective.classList.add('flash');
-  if (announce) showMsg('هدف جدید: ' + OBJ[i], 'good', 5200);
+  updateObjective(announce);
+}
+function objectiveComplete() {
+  const ld = levelData();
+  if (ld.type === 'find' || ld.type === 'collect') return collectedCount >= levelTarget;
+  if (ld.type === 'power') return world.fuseInstalled;
+  if (ld.type === 'candles') return litCandles >= levelTarget;
+  if (ld.type === 'chase' || ld.type === 'timer') return true;
+  return false;
+}
+function tryUnlockExit() {
+  if (exitUnlocked) return;
+  if (!objectiveComplete()) return;
+  exitUnlocked = true;
+  const exitDoor = world.doors.find((d) => d.isExit);
+  if (exitDoor) exitDoor.locked = false;
+  showMsg('هدف کامل شد. به درِ خروج برو.', 'good', 4200);
+  updateObjective();
+}
+
+function applyChapterTheme() {
+  const ch = chapterData();
+  if (!world._baseColors) {
+    world._baseColors = {};
+    for (const k in world.M) world._baseColors[k] = world.M[k].color.getHex();
+    world._baseFog = scene.fog ? scene.fog.color.getHex() : 0x0a0c12;
+    world._baseBg = scene.background ? scene.background.getHex() : 0x05060a;
+  }
+  const t = ch.tint || [1, 1, 1];
+  for (const k in world.M) {
+    const base = new THREE.Color(world._baseColors[k]);
+    base.r *= t[0]; base.g *= t[1]; base.b *= t[2];
+    world.M[k].color.copy(base);
+  }
+  if (scene.fog) scene.fog.color.setHex(ch.fog);
+  if (scene.background) scene.background.setHex(ch.bg);
 }
 
 function resetLevel() {
-  gameTime = 0; runStats = { batteries: 0, hides: 0, chased: 0 }; objIndex = 0; inv = new Set();
+  const ld = levelData();
+  gameTime = 0; runStats = { batteries: 0, hides: 0, chased: 0 };
+  objIndex = 0; inv = new Set();
   hiddenSpot = null; hideBlend = 0; hideKnown = false; holdT = 0; holdTarget = null; holdStart = 0; interactHeld = false;
   monsterAwake = false; apparitionDone = false; seenRooms = new Set(); currentRoom = null; fear = 0; wasChasing = false; wasStunned = false;
-  el.objectiveText.textContent = OBJ[0];
+  const diff = settings.difficulty;
+  levelTarget = Math.max(1, ld.target + (diff === 'hard' ? 1 : diff === 'easy' ? -1 : 0));
+  levelTimer = (ld.timeLimit || 0) * (diff === 'easy' ? 1.35 : diff === 'hard' ? 0.75 : 1);
+  litCandles = 0; collectedCount = 0; exitUnlocked = false;
+  // candles at fixed positions
+  candles = [
+    { x: 16.5, z: 14.2, r: 1.4, lit: false },
+    { x: 31.5, z: 14.2, r: 1.4, lit: false },
+    { x: 12.0, z: 20.0, r: 1.4, lit: false },
+    { x: 36.0, z: 20.0, r: 1.4, lit: false },
+    { x: 24.0, z: 10.5, r: 1.4, lit: false },
+    { x: 24.0, z: 28.5, r: 1.4, lit: false },
+  ].slice(0, Math.max(4, ld.target + 1));
   world.setFuse(false);
   for (const d of world.doors) { d.target = 0; d.amount = 0; d.opened = false; d.locked = !!d.lock; d.collider.active = true; for (const lf of d.leaves) lf.hinge.rotation.y = lf.baseAngle; }
+  // exit door stays locked until objective complete (except chase/timer)
+  const exitDoor = world.doors.find((d) => d.isExit);
+  if (exitDoor) { exitDoor.locked = !(ld.type === 'chase' || ld.type === 'timer'); exitUnlocked = (ld.type === 'chase' || ld.type === 'timer'); }
   for (const p of world.pickups) { p.taken = false; if (p.mesh) p.mesh.visible = true; }
+  // hide pickups not relevant to level type
+  if (ld.type !== 'collect') {
+    for (const p of world.pickups) { if (p.kind === 'battery') { p.taken = true; if (p.mesh) p.mesh.visible = false; } }
+  }
   monster.reset();
   if (monster.ghost) monster.ghost.visible = false;
   player.reset(world.spawn);
@@ -94,11 +139,17 @@ function resetLevel() {
   fearEl.style.opacity = 0;
   flashEl.style.opacity = 0; flashEl.classList.remove('red');
   el.btnRun.classList.remove('on'); el.btnCrouch.classList.remove('on'); el.btnTorch.classList.add('on');
+  applyChapterTheme();
   updateTorchFx(0);
   updateHud(0);
+  updateObjective(false);
+  showMsg(chapterData().title + ' — ' + ld.title, 'good', 4200);
+  setTimeout(() => { if (state === 'playing' || state === 'menu') showMsg(ld.story, '', 5200); }, 900);
+  if (ld.monsterStart) { setTimeout(() => { if (state === 'playing') { monsterAwake = true; monster.awaken(1.6 * CELL, 6.5 * CELL); monster.enrage(player.x, player.z); audio.stinger(0.8); } }, 1200); }
 }
 
-async function startGame() {
+async function startGame(levelIndex) {
+  if (levelIndex !== undefined) currentLevel = levelIndex;
   await audio.init();
   audio.startAmbience();
   audio.setVolume(settings.volume);
@@ -120,51 +171,3 @@ function pauseGame() {
   audio.suspend();
   interactHeld = false; holdT = 0; holdTarget = null; holdStart = 0;
   showScreen('screen-pause');
-}
-function resumeGame() {
-  if (state !== 'paused') return;
-  state = 'playing';
-  hideScreens();
-  audio.resume();
-  warmup = 1.2;
-}
-function toMenu() {
-  state = 'menu';
-  audio.resume();
-  audio.stopAmbience();
-  player.unlockPointer();
-  resetLevel();
-  hud.classList.add('hidden'); touchEl.classList.add('hidden');
-  showScreen('screen-menu');
-}
-function die() {
-  state = 'dead';
-  audio.stopAmbience(); audio.death();
-  player.unlockPointer();
-  hud.classList.add('hidden'); touchEl.classList.add('hidden');
-  el.deathStats.innerHTML = `زمان بازی: <b>${fa(Math.floor(gameTime / 60))}:${fa(String(Math.floor(gameTime % 60)).padStart(2, '0'))}</b><br>بار پنهان شدی: <b>${fa(runStats.hides)}</b> &nbsp;•&nbsp; باتری‌های برداشته‌شده: <b>${fa(runStats.batteries)}</b>`;
-  showScreen('screen-death');
-  flashEl.style.opacity = 1; flashEl.classList.remove('red');
-  setTimeout(() => { flashEl.style.opacity = 0; }, 140);
-}
-function win() {
-  state = 'won';
-  audio.stopAmbience(); audio.victory();
-  player.unlockPointer();
-  hud.classList.add('hidden'); touchEl.classList.add('hidden');
-  el.endingStats.innerHTML = `زمان فرار: <b>${fa(Math.floor(gameTime / 60))}:${fa(String(Math.floor(gameTime % 60)).padStart(2, '0'))}</b><br>بار پنهان شدی: <b>${fa(runStats.hides)}</b> &nbsp;•&nbsp; باتری‌های برداشته‌شده: <b>${fa(runStats.batteries)}</b>`;
-  showScreen('screen-ending');
-  flashEl.style.opacity = 0;
-  // save progress / unlock next level
-  if (!progress.unlocked.includes(1)) progress.unlocked.push(1);
-  progress.best[0] = Math.min(progress.best[0] || Infinity, gameTime);
-  progress.items = runStats ? (progress.items || []) : progress.items;
-  saveProgress();
-}
-function renderLevels() {
-  const list = $('levels-list'); if (!list) return;
-  list.innerHTML = '';
-  const levels = [{ title: 'سایه‌های سرا', hint: 'مرحله پیش‌فرض' }];
-  levels.forEach((lv, i) => {
-    const unlocked = progress.unlocked.includes(i);
-    const card = doc
