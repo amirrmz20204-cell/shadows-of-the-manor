@@ -101,6 +101,7 @@ function applyChapterTheme() {
 }
 
 function resetLevel() {
+
   const ld = levelData();
   gameTime = 0; runStats = { batteries: 0, hides: 0, chased: 0 };
   objIndex = 0; inv = new Set();
@@ -142,6 +143,7 @@ function resetLevel() {
   applyChapterTheme();
   updateTorchFx(0);
   updateHud(0);
+
   updateObjective(false);
   showMsg(chapterData().title + ' — ' + ld.title, 'good', 4200);
   setTimeout(() => { if (state === 'playing' || state === 'menu') showMsg(ld.story, '', 5200); }, 900);
