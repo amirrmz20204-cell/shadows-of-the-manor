@@ -122,7 +122,6 @@ function stepGame(dt) {
   updateLightning(dt);
   if (!hiddenSpot) player.update(dt, world); else { player.hidden = true; player.update(dt, world); }
   updateCameraPlaying(dt);
-
   // room tracking
   const cell = world.cellAt(player.x, player.z);
   const room = cell && cell.room;
@@ -131,7 +130,6 @@ function stepGame(dt) {
     if (!seenRooms.has(room)) { seenRooms.add(room); showMsg(world.R[room].label, '', 2400); }
     if (room === 'corridor' && !apparitionDone && !monsterAwake) triggerApparition();
   }
-
   // secrets
   for (const s of SECRETS) {
     if (s.found || s.chapter !== levelData().chapter) continue;
@@ -151,7 +149,6 @@ function stepGame(dt) {
   el.crosshair.classList.toggle('active', !!currentInteract);
   if (promptVisible) { el.promptKey.textContent = currentInteract.key; el.promptText.textContent = currentInteract.label; }
   el.hiddenOverlay.classList.toggle('hidden', !hiddenSpot);
-
   // hold-to-open the front door
   if (holdTarget && interactHeld && state === 'playing') {
     holdT = (performance.now() - holdStart) / 1000;
@@ -165,9 +162,59 @@ function stepGame(dt) {
       return;
     }
   } else if (!holdTarget) { el.hold.classList.add('hidden'); }
-
   // beam check (flashlight pointed at the monster)
   let beamOn = false;
   if (monsterAwake && player.lightOn && player.battery > 0 && !player.hidden) {
     const dx = monster.x - player.x, dz = monster.z - player.z, d = Math.hypot(dx, dz);
     if (d > 0.1 && d < 12) {
+      const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+      const ang = Math.acos(clamp((fx * dx + fz * dz) / d, -1, 1));
+      if (ang < 0.34 && world.losClear(player.x, player.z, monster.x, monster.z)) beamOn = true;
+    }
+  }
+  player.beamOn = beamOn;
+  // monster
+  if (monsterAwake) {
+    monster.update(dt, { x: player.x, z: player.z }, {
+      camYaw: player.yaw, eyeY: player.eyeY, hidden: player.hidden, crouch: player.crouch, beamOn, lightOn: player.lightOn, difficulty: settings.difficulty,
+    });
+    if (state !== 'playing') return; // attack started
+    if (hiddenSpot && hideKnown && monster.dist < 1.9) {
+      monster.state = 'attack'; monster.attackT = 0; monster.mouth.visible = true;
+      audio.scream(); onMonsterAttack();
+      return;
+    }
+    if (monster.state === 'chase' && !wasChasing) { runStats.chased++; wasChasing = true; vibrate(50); }
+    if (monster.state !== 'chase' && monster.state !== 'search') wasChasing = false;
+    if (monster.state === 'stun' && !wasStunned) { wasStunned = true; showMsg('نور او را عقب راند! حالا وقت فرار است.', 'good', 3600); }
+    if (monster.state !== 'stun') wasStunned = false;
+    }
+
+  // apparition
+  if (monster.ghost && monster.ghost.visible) {
+    monster.ghostT -= dt;
+    monster.ghost.position.y = 1.55 + Math.sin(gameTime * 2.2) * 0.06;
+    if (monster.ghostT <= 0) monster.ghost.visible = false;
+  }
+
+  // fear: drives heartbeat, vignette pulse and red edges
+  let targetFear = 0;
+  if (monsterAwake) {
+    const d = monster.dist;
+    targetFear = clamp(1 - d / 17, 0, 1);
+    if (monster.state === 'chase' || monster.state === 'attack') targetFear = clamp(targetFear * 1.15 + 0.25, 0, 1);
+    else targetFear *= 0.75;
+    if (monster.state === 'stun') targetFear *= 0.5;
+  }
+  if (monster.ghost && monster.ghost.visible) targetFear = Math.max(targetFear, 0.65);
+  fear += (targetFear - fear) * Math.min(1, dt * 2.2);
+  fearEl.style.opacity = (fear * 0.55).toFixed(3);
+
+  // torch flicker when the monster is near
+  const near = monsterAwake && monster.dist < 9 ? (1 - monster.dist / 9) : 0;
+  const flick = 1 - near * 0.3 * (0.5 + 0.5 * Math.sin(gameTime * 43 + Math.sin(gameTime * 7) * 3));
+  updateTorchFx(player.torchLevel * flick);
+
+  audio.update(dt, { x: player.x, y: player.eyeY, z: player.z, yaw: player.yaw, fear: Math.max(fear, player.hidden && monsterAwake ? 0.4 : 0), chase: monsterAwake && monster.state === 'chase' ? 1 : 0 });
+  updateHud(dt);
+}
