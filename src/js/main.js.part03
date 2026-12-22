@@ -97,6 +97,7 @@ function findInteraction() {
     if (dist > 2.3 || !facing(dx, dz, dist)) continue;
     if (d.isExit) {
       if (d.locked) consider({ type: 'door', obj: d, label: hasKey('masterKey') ? 'باز کردن درِ اصلی (نگه دار)' : 'درِ اصلی قفل است — کلید اصلی لازم است', key: hasKey('masterKey') ? 'نگه دار' : 'قفل' }, dist);
+      else consider({ type: 'door', obj: d, label: 'باز کردن درِ اصلی (نگه دار)', key: 'نگه دار' }, dist);
     } else if (d.locked) {
       consider({ type: 'door', obj: d, label: hasKey(d.lock) ? 'باز کردن درِ ' + d.label + ' با ' + KEY_NAMES[d.lock] : 'درِ ' + d.label + ' قفل است — ' + KEY_NAMES[d.lock] + ' لازم است', key: hasKey(d.lock) ? 'تعامل' : 'قفل' }, dist);
     } else {
