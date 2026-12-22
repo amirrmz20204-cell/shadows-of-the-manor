@@ -1,1 +1,0 @@
-!  curtain: \"data:image/webp;base64,UklGRpQ/AABXRUJQVlA4IIg/AABQTwGdASoAAgACPpVIn0ulpCavJNL5oeASiWNt/Sa375mEfbRzdLcnyQJjuNG67z/Mc5bxXmTX+1AP5p///60Hp1uZL0NvWA88W37PO387/xPCH9O/Qf/P+s5OsVDn37D//jxt/kv/XzcP/n6gv/3dJ+p//uNh/w9Av3voF8Us9F/+ecn+l//YQv/jK7/
