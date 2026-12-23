@@ -37,7 +37,15 @@ function win() {
   progress.best[currentLevel] = Math.min(progress.best[currentLevel] || Infinity, gameTime);
   progress.items = runStats ? (progress.items || []) : progress.items;
   saveProgress();
-  showMsg('مرحلهٔ بعدی باز شد!', 'good', 3200);
+  const isFinal = currentLevel === LEVELS.length - 1;
+  const endBtn = $('btn-levels-end');
+  if (endBtn) endBtn.textContent = isFinal ? 'پایان' : 'مراحل';
+  if (isFinal) {
+    el.endingStats.innerHTML = 'از سایه‌های سرا جان سالم به در بردی. صبح نزدیک است...<br>زمان فرار: <b>' + fa(Math.floor(gameTime / 60)) + ':' + fa(String(Math.floor(gameTime % 60)).padStart(2, '0')) + '</b>';
+    showMsg('پایان بازی. ممنون که بازی کردی.', 'good', 5200);
+  } else {
+    showMsg('مرحلهٔ بعدی باز شد!', 'good', 3200);
+  }
 }
 function renderLevels() {
   const list = $('levels-list'); if (!list) return;
