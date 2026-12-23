@@ -12,7 +12,7 @@ export class Monster {
     this.state = 'dormant';
     this.x = 4.5; this.z = 19.5; this.yaw = 0;
     this.path = []; this.pathIdx = 0; this.repathT = 0; this.target = null;
-    this.lastSeen = { x: 0, z: 0 }; this.searchT = 0; this.lookT = 0; this.waitT = 0;
+    this.lastSeen = { x: 0, z: 0 }; this.lastKnown = { x: 0, z: 0 }; this.searchRooms = []; this.searchAttempts = 0; this.searchT = 0; this.lookT = 0; this.waitT = 0;
     this.stunT = 0; this.beamT = 0; this.attackT = 0; this.growlT = 0; this.chaseT = 0; this.time = 0;
     this.opening = null; this.enraged = false; this.seesPlayer = false; this.dist = 99; this.stunFlash = 0;
     this.moving = false;
@@ -25,12 +25,10 @@ export class Monster {
     const g = (this.group = new THREE.Group());
     const torso = (this.torso = new THREE.Group());
     g.add(torso);
-    // shroud / robe
     const shroud = new THREE.Mesh(new THREE.ConeGeometry(0.58, 1.55, 12, 1, true), cloth);
     shroud.position.y = 0.82; torso.add(shroud);
     const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1.15, 4, 10), dark);
     body.position.y = 1.42; body.scale.set(1.05, 1, 0.72); body.castShadow = true; torso.add(body);
-    // head
     const head = (this.head = new THREE.Group());
     head.position.set(0, 2.16, -0.04);
     const skull = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), dark);
@@ -46,7 +44,6 @@ export class Monster {
       e.position.set(sx, 0.045, -0.185); head.add(e); this.eyes.push(e);
     }
     torso.add(head);
-    // long arms
     this.arms = [];
     for (const sx of [-1, 1]) {
       const arm = new THREE.Group();
@@ -67,7 +64,7 @@ export class Monster {
   reset() {
     this.state = 'dormant'; this.group.visible = false; this.path = []; this.pathIdx = 0; this.target = null;
     this.stunT = 0; this.beamT = 0; this.chaseT = 0; this.attackT = 0; this.opening = null; this.enraged = false;
-    this.lastSeen = { x: 0, z: 0 }; this.seesPlayer = false; this.dist = 99; this.moving = false; this.stunFlash = 0;
+    this.lastSeen = { x: 0, z: 0 }; this.lastKnown = { x: 0, z: 0 }; this.searchRooms = []; this.searchAttempts = 0; this.seesPlayer = false; this.dist = 99; this.moving = false; this.stunFlash = 0;
   }
 
   awaken(x, z) {
@@ -84,20 +81,17 @@ export class Monster {
     }
   }
 
-  /** Noise event: the monster investigates if it is not already chasing. */
   hear(x, z, radius) {
     if (this.state === 'chase' || this.state === 'attack' || this.state === 'stun' || this.state === 'dormant') return;
     if (Math.hypot(x - this.x, z - this.z) > radius) return;
     this.state = 'investigate'; this.target = { x, z }; this.path = []; this.waitT = 0; this.searchT = 0;
   }
 
-  // ---- BFS over the cell grid; doors are passable (the monster opens them) ----
   _findPath(fromX, fromZ, toX, toZ) {
     const w = this.world;
     const s = w.cellAt(fromX, fromZ), t = w.cellAt(toX, toZ);
     if (!s || !t || !s.room || !t.room) return [];
-    const start = s.gz * COLS + s.gx, goal = t.gz * COLS + t.gx;
-    if (!Number.isFinite(start) || !Number.isFinite(goal)) return [];
+    const start = s.cz * COLS + s.cx, goal = t.cz * COLS + t.cx;
     if (start === goal) return [];
     const prev = new Int32Array(COLS * ROWS).fill(-1);
     prev[start] = start;
@@ -116,7 +110,7 @@ export class Monster {
         prev[id] = cur; q.push(id);
       }
     }
-    if (prev[goal] === -1 || prev[goal] === undefined) return [];
+    if (prev[goal] === -1) return [];
     const cells = [];
     for (let c = goal; c !== start; c = prev[c]) cells.push([c % COLS, (c / COLS) | 0]);
     cells.reverse();
@@ -124,6 +118,27 @@ export class Monster {
   }
 
   _setTarget(x, z) { this.target = { x, z }; this.path = []; this.repathT = 0; }
+
+  _pickSearchTarget(w, diff) {
+    let cx = 0, cz = 0;
+    if (this.searchRooms.length) {
+      const key = this.searchRooms[(Math.random() * this.searchRooms.length) | 0];
+      cx = key % COLS; cz = (key / COLS) | 0;
+    } else {
+      const c = w.cellAt(this.lastKnown.x, this.lastKnown.z);
+      if (c) { cx = c.cx; cz = c.cz; }
+    }
+    const offsets = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+    const off = offsets[(Math.random() * offsets.length) | 0];
+    cx = Math.max(0, Math.min(COLS - 1, cx + off[0]));
+    cz = Math.max(0, Math.min(ROWS - 1, cz + off[1]));
+    if (!w.grid[cz][cx]) {
+      const wps = w.monsterWaypoints;
+      if (wps && wps.length) { const pick = wps[(Math.random() * wps.length) | 0]; cx = pick.cx; cz = pick.cz; }
+    }
+    const center = w.cellCenter(cx, cz);
+    this._setTarget(center.x, center.z);
+  }
 
   update(dt, P, info) {
     if (this.state === 'dormant') return;
@@ -135,7 +150,6 @@ export class Monster {
     const dist = (this.dist = Math.hypot(dx, dz));
     const toPlayerYaw = Math.atan2(-dx, -dz);
 
-    // ---- perception ----
     let sees = false;
     if (!info.hidden && this.state !== 'stun') {
       const range = (info.crouch ? 8.5 : 15.5) * diffMult;
@@ -143,7 +157,13 @@ export class Monster {
       if (dist < range && (dist < 2.2 || Math.abs(angDiff(toPlayerYaw, this.yaw)) < fov) && w.losClear(this.x, this.z, P.x, P.z)) sees = true;
     }
     this.seesPlayer = sees;
-    if (sees) { this.lastSeen.x = P.x; this.lastSeen.z = P.z; }
+    if (sees) { this.lastSeen.x = P.x; this.lastSeen.z = P.z; this.lastKnown.x = P.x; this.lastKnown.z = P.z;
+      const cell = w.cellAt(P.x, P.z);
+      if (cell && cell.room) {
+        const key = cell.cz * COLS + cell.cx;
+        if (!this.searchRooms.includes(key)) { this.searchRooms.push(key); if (this.searchRooms.length > 4) this.searchRooms.shift(); }
+      }
+    }
 
     if (this.state !== 'stun' && this.state !== 'attack') {
       if (sees) {
@@ -154,14 +174,13 @@ export class Monster {
         }
         this.state = 'chase'; this.chaseT += dt;
       } else if (this.state === 'chase') {
-        // keep pushing toward where the player was last seen
         if (Math.hypot(this.lastSeen.x - this.x, this.lastSeen.z - this.z) < 1.1) {
-          this.state = 'search'; this.searchT = 7 * (diff === 'easy' ? 0.6 : diff === 'hard' ? 1.4 : 1); this.lookT = 0; this.path = []; this.chaseT = 0;
+          this.state = 'search'; this.searchT = 9 * (diff === 'easy' ? 0.6 : diff === 'hard' ? 1.4 : 1); this.lookT = 0; this.path = []; this.chaseT = 0; this.searchAttempts = 0;
+          this._pickSearchTarget(w, diff);
         }
       }
     }
 
-    // ---- flashlight stun ----
     if (this.state === 'chase' && info.beamOn) {
       this.beamT += dt;
       if (this.beamT > 0.8) {
@@ -170,7 +189,6 @@ export class Monster {
       }
     } else if (this.beamT > 0) this.beamT = Math.max(0, this.beamT - dt * 1.5);
 
-    // ---- attack ----
     if (this.state !== 'attack' && this.state !== 'stun' && !info.hidden && dist < 1.25 && w.losClear(this.x, this.z, P.x, P.z)) {
       this.state = 'attack'; this.attackT = 0; this.mouth.visible = true;
       this.audio.scream();
@@ -182,14 +200,12 @@ export class Monster {
     switch (this.state) {
       case 'attack': {
         this.attackT += dt;
-        // lunge into the camera
         const fwdX = -Math.sin(info.camYaw), fwdZ = -Math.cos(info.camYaw);
         const tx = P.x + fwdX * 0.78, tz = P.z + fwdZ * 0.78;
         this.x += (tx - this.x) * Math.min(1, dt * 16);
         this.z += (tz - this.z) * Math.min(1, dt * 16);
         this.yaw += angDiff(info.camYaw, this.yaw) * Math.min(1, dt * 18);
         const shake = Math.sin(this.attackT * 60) * 0.018;
-        // put the head right in front of the camera lens
         g.position.set(this.x, info.eyeY - 2.16 + 0.02 + shake, this.z);
         g.rotation.y = this.yaw;
         this.torso.rotation.x = 0.12 + Math.min(0.16, this.attackT * 0.5);
@@ -205,10 +221,10 @@ export class Monster {
       case 'stun': {
         this.stunT -= dt;
         this.stunFlash = Math.max(0, this.stunFlash - dt * 2);
-        this.yaw += angDiff(info.camYaw + Math.PI, this.yaw) * Math.min(1, dt * 4); // turns away from the beam
+        this.yaw += angDiff(info.camYaw + Math.PI, this.yaw) * Math.min(1, dt * 4);
         if (this.stunT <= 0) {
           this.state = sees || dist < 9 ? 'chase' : 'search';
-          if (this.state === 'search') { this.searchT = 5 * (diff === 'easy' ? 0.6 : diff === 'hard' ? 1.4 : 1); }
+          if (this.state === 'search') { this.searchT = 5 * (diff === 'easy' ? 0.6 : diff === 'hard' ? 1.4 : 1); this._pickSearchTarget(w, diff); }
           this.lastSeen = { x: P.x, z: P.z }; this.path = [];
         }
         break;
@@ -221,7 +237,11 @@ export class Monster {
       case 'search': {
         this.searchT -= dt; this.lookT -= dt;
         if (this.lookT <= 0) { this.lookT = 1.3; this.yaw += (Math.random() - 0.5) * 2.2; }
-        if (this.searchT <= 0) { this.state = 'patrol'; this.waitT = 0; this.target = null; }
+        if (this.target && Math.hypot(this.target.x - this.x, this.target.z - this.z) < 1.0) {
+          this.target = null; this.path = []; this.searchAttempts++;
+          if (this.searchAttempts < 3) this._pickSearchTarget(w, diff); else { this.state = 'patrol'; this.waitT = 0; this.target = null; this.searchRooms = []; }
+        }
+        if (this.searchT <= 0) { this.state = 'patrol'; this.waitT = 0; this.target = null; this.searchRooms = []; }
         break;
       }
       case 'investigate': {
@@ -240,7 +260,7 @@ export class Monster {
           if (this.waitT <= 0) {
             const wps = w.monsterWaypoints;
             const pick = wps[(Math.random() * wps.length) | 0];
-            const c = w.cellCenter(pick.gx, pick.gz);
+            const c = w.cellCenter(pick.cx, pick.cz);
             this._setTarget(c.x, c.z);
           }
         } else if (Math.hypot(this.target.x - this.x, this.target.z - this.z) < 0.9) {
@@ -250,7 +270,6 @@ export class Monster {
       }
     }
 
-    // ---- path following ----
     this.moving = false;
     if (speed > 0) {
       this.repathT -= dt;
@@ -258,7 +277,6 @@ export class Monster {
         this.path = this._findPath(this.x, this.z, this.target.x, this.target.z);
         this.pathIdx = 0; this.repathT = this.state === 'chase' ? 0.35 : 1.2;
         if (!this.path.length) {
-          // same cell or unreachable: walk straight toward the target
           const d = Math.hypot(this.target.x - this.x, this.target.z - this.z);
           if (d > 0.5) { this._step((this.target.x - this.x) / d * speed * dt, (this.target.z - this.z) / d * speed * dt); moveYaw = Math.atan2(-(this.target.x - this.x), -(this.target.z - this.z)); this.moving = true; }
         }
@@ -268,8 +286,8 @@ export class Monster {
         const c = w.cellCenter(cx, cz);
         const cur = w.cellAt(this.x, this.z);
         let doorBlocked = false;
-        if (cur && cur.room && (cur.gx !== cx || cur.gz !== cz)) {
-          const edge = w.edgeInfo(cur.gx, cur.gz, cx, cz);
+        if (cur && cur.room && (cur.cx !== cx || cur.cz !== cz)) {
+          const edge = w.edgeInfo(cur.cx, cur.cz, cx, cz);
           const door = edge.door;
           if (door && door.amount < 0.55) {
             if (!this.opening || this.opening !== door) {
@@ -280,7 +298,6 @@ export class Monster {
           }
         }
         if (doorBlocked) {
-          // wait at the door for it to swing open, still facing it
           moveYaw = Math.atan2(-(c.x - this.x), -(c.z - this.z));
         } else {
           const ddx = c.x - this.x, ddz = c.z - this.z, d = Math.hypot(ddx, ddz);
@@ -290,7 +307,6 @@ export class Monster {
             this.x += ddx / d * step; this.z += ddz / d * step;
             moveYaw = Math.atan2(-ddx, -ddz);
             this.moving = true;
-            // smooth the corner cutting slightly toward the cell centre line
             if (this.pathIdx > 0) { const pc = w.cellCenter(...this.path[this.pathIdx - 1]); if (Math.hypot(pc.x - this.x, pc.z - this.z) > CELL * 1.8) this.pathIdx--; }
           }
         }
@@ -298,7 +314,6 @@ export class Monster {
     }
     if (this.state === 'search' || (this.state === 'investigate' && this.waitT > 0)) moveYaw = this.yaw;
 
-    // ---- animation ----
     const turnRate = this.state === 'chase' ? 7 : 4;
     this.yaw += angDiff(moveYaw, this.yaw) * Math.min(1, dt * turnRate);
     const t = this.time;
@@ -319,7 +334,6 @@ export class Monster {
       this.arms[0].rotation.z = -0.1 - chase * 0.15; this.arms[1].rotation.z = 0.1 + chase * 0.15;
     }
     this.mouth.visible = false;
-    // eye colour: pale when calm, burning red when hunting, flickering when stunned
     if (this.state === 'stun') {
       const dim = 0.25 + 0.25 * Math.abs(Math.sin(t * 30));
       this.eyeMat.color.setRGB(1.0 * dim, 0.6 * dim, 0.4 * dim);
@@ -329,7 +343,6 @@ export class Monster {
       if (chase) this.eyeMat.color.setRGB(1, 0.28 + 0.12 * Math.sin(t * 18), 0.12);
       else this.eyeMat.color.setRGB(1.0, 0.92, 0.78);
     }
-    // growls
     this.growlT -= dt;
     if (this.growlT <= 0 && this.state !== 'stun') {
       const near = clamp(1 - dist / 22, 0.25, 1);
