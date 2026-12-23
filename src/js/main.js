@@ -889,6 +889,7 @@ function bindUi() {
   click('btn-levels-end', () => { renderLevels(); showScreen('screen-levels'); });
   click('btn-levels-back', () => showScreen('screen-menu'));
   click('btn-portrait', () => { document.body.classList.toggle('portrait-fit'); settings.portraitFit = document.body.classList.contains('portrait-fit'); saveSettings(); });
+  click('btn-portrait-game', () => { document.body.classList.toggle('portrait-fit'); settings.portraitFit = document.body.classList.contains('portrait-fit'); saveSettings(); });
 
   document.querySelectorAll('#quality-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
     settings.quality = b.dataset.q; saveSettings();
