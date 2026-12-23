@@ -23,11 +23,12 @@ const OBJ = [
 ];
 const KEY_NAMES = { libraryKey: 'کلید کتابخانه', bedroomKey: 'کلید اتاق خواب', masterKey: 'کلید اصلی' };
 const SECRETS = [
-  { id: 's0', chapter: 0, x: 6.2, z: 6.4 },
-  { id: 's1', chapter: 1, x: 40.2, z: 6.4 },
-  { id: 's2', chapter: 2, x: 6.2, z: 31.6 },
-  { id: 's3', chapter: 3, x: 40.2, z: 31.6 },
-  { id: 's4', chapter: 4, x: 24.0, z: 4.6 },
+  { id: 's0', chapter: 0, x: 6.2, z: 6.4, reward: 'battery' },
+  { id: 's1', chapter: 0, x: 40.2, z: 31.6, reward: 'key', rewardKey: 'bedroomKey' },
+  { id: 's2', chapter: 1, x: 24.0, z: 4.6, reward: 'shortcut', rewardDoor: 'bedroomDoor' },
+  { id: 's3', chapter: 2, x: 6.2, z: 31.6, reward: 'battery' },
+  { id: 's4', chapter: 3, x: 40.2, z: 31.6, reward: 'battery' },
+  { id: 's5', chapter: 4, x: 24.0, z: 4.6, reward: 'battery' },
 ];
 for (const s of SECRETS) s.found = (progress.collectibles || []).includes(s.id);
 
@@ -111,26 +112,24 @@ function resetLevel() {
   levelTarget = Math.max(1, ld.target + (diff === 'hard' ? 1 : diff === 'easy' ? -1 : 0));
   levelTimer = (ld.timeLimit || 0) * (diff === 'easy' ? 1.35 : diff === 'hard' ? 0.75 : 1);
   litCandles = 0; collectedCount = 0; exitUnlocked = false;
-  // candles at fixed positions
-  candles = [
-    { x: 16.5, z: 14.2, r: 1.4, lit: false },
-    { x: 31.5, z: 14.2, r: 1.4, lit: false },
-    { x: 12.0, z: 20.0, r: 1.4, lit: false },
-    { x: 36.0, z: 20.0, r: 1.4, lit: false },
-    { x: 24.0, z: 10.5, r: 1.4, lit: false },
-    { x: 24.0, z: 28.5, r: 1.4, lit: false },
-  ].slice(0, Math.max(4, ld.target + 1));
+  const cpos = (ld.candles && ld.candles.length) ? ld.candles : [
+    { x: 16.5, z: 14.2 }, { x: 31.5, z: 14.2 }, { x: 12.0, z: 20.0 },
+    { x: 36.0, z: 20.0 }, { x: 24.0, z: 10.5 }, { x: 24.0, z: 28.5 },
+  ];
+  candles = cpos.map((c) => ({ x: c.x, z: c.z, r: 1.4, lit: false })).slice(0, Math.max(3, ld.target + 1));
   world.setFuse(false);
-  for (const d of world.doors) { d.target = 0; d.amount = 0; d.opened = false; d.locked = !!d.lock; d.collider.active = true; for (const lf of d.leaves) lf.hinge.rotation.y = lf.baseAngle; }
-  // exit door stays locked until objective complete (except chase/timer)
-  const exitDoor = world.doors.find((d) => d.isExit);
+  const lockedSet = new Set(ld.lockedDoors || []);
+  for (const d of world.doors) { d.target = 0; d.amount = 0; d.opened = false; d.locked = lockedSet.has(d.id); d.collider.active = true; for (const lf of d.leaves) lf.hinge.rotation.y = lf.baseAngle; }
+  const exitDoorId = ld.exitDoor || 'frontDoor';
+  const exitDoor = world.doors.find((d) => d.id === exitDoorId) || world.doors.find((d) => d.isExit);
   if (exitDoor) { exitDoor.locked = !(ld.type === 'chase' || ld.type === 'timer'); exitUnlocked = (ld.type === 'chase' || ld.type === 'timer'); }
-  for (const p of world.pickups) { p.taken = false; if (p.mesh) p.mesh.visible = true; }
-  // batteries are always collectable (refill flashlight) in every level type
+  const activeSet = (ld.activePickups === null || ld.activePickups === undefined) ? null : new Set(ld.activePickups);
+  for (const p of world.pickups) { const active = (activeSet === null) ? true : activeSet.has(p.id); p.taken = !active; if (p.mesh) p.mesh.visible = active; }
   monster.reset();
   if (monster.ghost) monster.ghost.visible = false;
-  player.reset(world.spawn);
-  player.battery = 100; player.lightOn = true; player.lowWarned = false;
+  player.reset(ld.spawn || world.spawn);
+  player.battery = diff === 'easy' ? 100 : diff === 'hard' ? 65 : 100; player.lightOn = true; player.lowWarned = false;
+  player.stamina = 100;
   el.messages.innerHTML = '';
   el.hiddenOverlay.classList.add('hidden');
   el.hold.classList.add('hidden');
@@ -144,7 +143,7 @@ function resetLevel() {
   updateObjective(false);
   showMsg(chapterData().title + ' — ' + ld.title, 'good', 4200);
   setTimeout(() => { if (state === 'playing' || state === 'menu') showMsg(ld.story, '', 5200); }, 900);
-  if (ld.monsterStart) { setTimeout(() => { if (state === 'playing') { monsterAwake = true; monster.awaken(1.6 * CELL, 6.5 * CELL); monster.enrage(player.x, player.z); audio.stinger(0.8); } }, 1200); }
+  if (ld.monsterStart) { const mp = ld.monsterPos || { x: 1.6 * CELL, z: 6.5 * CELL }; setTimeout(() => { if (state === 'playing') { monsterAwake = true; monster.awaken(mp.x, mp.z); monster.enrage(player.x, player.z); audio.stinger(0.8); } }, 1200); }
 }
 
 async function startGame(levelIndex) {
