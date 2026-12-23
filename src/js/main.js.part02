@@ -177,4 +177,3 @@ function pauseGame() {
   audio.suspend();
   interactHeld = false; holdT = 0; holdTarget = null; holdStart = 0;
   showScreen('screen-pause');
-}
