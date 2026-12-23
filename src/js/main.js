@@ -199,8 +199,11 @@ const SECRETS = [
   { id: 's1', chapter: 0, x: 40.2, z: 31.6, reward: 'key', rewardKey: 'bedroomKey' },
   { id: 's2', chapter: 1, x: 24.0, z: 4.6, reward: 'shortcut', rewardDoor: 'bedroomDoor' },
   { id: 's3', chapter: 2, x: 6.2, z: 31.6, reward: 'battery' },
-  { id: 's4', chapter: 3, x: 40.2, z: 31.6, reward: 'battery' },
-  { id: 's5', chapter: 4, x: 24.0, z: 4.6, reward: 'battery' },
+  { id: 's4', chapter: 2, x: 40.2, z: 6.4, reward: 'key', rewardKey: 'libraryKey' },
+  { id: 's5', chapter: 3, x: 24.0, z: 4.6, reward: 'battery' },
+  { id: 's6', chapter: 3, x: 6.2, z: 31.6, reward: 'shortcut', rewardDoor: 'libraryDoor' },
+  { id: 's7', chapter: 4, x: 40.2, z: 31.6, reward: 'battery' },
+  { id: 's8', chapter: 4, x: 24.0, z: 28.5, reward: 'key', rewardKey: 'masterKey' },
 ];
 for (const s of SECRETS) s.found = (progress.collectibles || []).includes(s.id);
 
@@ -271,6 +274,11 @@ function applyChapterTheme() {
   }
   if (scene.fog) scene.fog.color.setHex(ch.fog);
   if (scene.background) scene.background.setHex(ch.bg);
+  const lf = (ch.light === undefined) ? 1 : ch.light;
+  if (world.lights) for (const L of world.lights) {
+    if (L._baseOrig === undefined) L._baseOrig = L.base;
+    L.base = L._baseOrig * lf;
+  }
 }
 
 function resetLevel() {
@@ -380,7 +388,15 @@ function win() {
   progress.best[currentLevel] = Math.min(progress.best[currentLevel] || Infinity, gameTime);
   progress.items = runStats ? (progress.items || []) : progress.items;
   saveProgress();
-  showMsg('مرحلهٔ بعدی باز شد!', 'good', 3200);
+  const isFinal = currentLevel === LEVELS.length - 1;
+  const endBtn = $('btn-levels-end');
+  if (endBtn) endBtn.textContent = isFinal ? 'پایان' : 'مراحل';
+  if (isFinal) {
+    el.endingStats.innerHTML = 'از سایه‌های سرا جان سالم به در بردی. صبح نزدیک است...<br>زمان فرار: <b>' + fa(Math.floor(gameTime / 60)) + ':' + fa(String(Math.floor(gameTime % 60)).padStart(2, '0')) + '</b>';
+    showMsg('پایان بازی. ممنون که بازی کردی.', 'good', 5200);
+  } else {
+    showMsg('مرحلهٔ بعدی باز شد!', 'good', 3200);
+  }
 }
 function renderLevels() {
   const list = $('levels-list'); if (!list) return;
