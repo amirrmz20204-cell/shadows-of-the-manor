@@ -13,7 +13,7 @@ export function buildWorldC(ctx) {
     const dw = door.width, hingeX = door.wx - (door.axis === 'h' ? dw / 2 : 0), hingeZ = door.wz - (door.axis === 'v' ? dw / 2 : 0);
     const hinge = new THREE.Group();
     hinge.position.set(hingeX, 0, hingeZ);
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(dw - 0.02, DOOR_H, WALL_T * 2.6), M.door);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(dw + 0.02, DOOR_H, WALL_T * 2.6), M.door);
     leaf.position.set(door.axis === 'h' ? dw / 2 : 0, DOOR_H / 2, door.axis === 'v' ? dw / 2 : 0);
     leaf.castShadow = true; leaf.receiveShadow = true;
     hinge.add(leaf);
@@ -128,17 +128,22 @@ export function buildWorldC(ctx) {
   }
   function collideCircle(x, z, r) {
     let nx = x, nz = z;
-    for (const c of B.colliders) {
-      if (!c.active) continue;
-      const cx = clamp(x, c.x1 - r, c.x2 + r), cz = clamp(z, c.z1 - r, c.z2 + r);
-      // push out if inside the expanded rect
-      if (x > c.x1 - r && x < c.x2 + r && z > c.z1 - r && z < c.z2 + r) {
-        const dxl = x - (c.x1 - r), dxr = (c.x2 + r) - x, dzl = z - (c.z1 - r), dzr = (c.z2 + r) - z;
-        const min = Math.min(dxl, dxr, dzl, dzr);
-        if (min === dxl) nx = c.x1 - r;
-        else if (min === dxr) nx = c.x2 + r;
-        else if (min === dzl) nz = c.z1 - r;
-        else nz = c.z2 + r;
+    // iterate until no collider pushes us out (handles overlapping colliders)
+    let changed = true, iter = 0;
+    while (changed && iter < 12) {
+      changed = false; iter++;
+      for (const c of B.colliders) {
+        if (!c.active) continue;
+        if (nx > c.x1 - r && nx < c.x2 + r && nz > c.z1 - r && nz < c.z2 + r) {
+          const dxl = nx - (c.x1 - r), dxr = (c.x2 + r) - nx, dzl = nz - (c.z1 - r), dzr = (c.z2 + r) - nz;
+          const min = Math.min(dxl, dxr, dzl, dzr);
+          let nNx = nx, nNz = nz;
+          if (min === dxl) nNx = c.x1 - r;
+          else if (min === dxr) nNx = c.x2 + r;
+          else if (min === dzl) nNz = c.z1 - r;
+          else nNz = c.z2 + r;
+          if (nNx !== nx || nNz !== nz) { nx = nNx; nz = nNz; changed = true; }
+        }
       }
     }
     // outer bounds of the mansion
@@ -155,25 +160,16 @@ export function buildWorldC(ctx) {
     }
     return true;
   }
-  // Edge between two neighbouring cells: can it be walked through, and is there a door on it?
-  function edgeInfo(gx, gz, nx, nz) {
-    let key = null;
-    if (nz === gz && nx === gx + 1) key = `v:${gx + 1}:${gz}`;
-    else if (nz === gz && nx === gx - 1) key = `v:${gx}:${gz}`;
-    else if (nx === gx && nz === gz + 1) key = `h:${gx}:${gz + 1}`;
-    else if (nx === gx && nz === gz - 1) key = `h:${gx}:${gz}`;
-    if (!key) return { passable: false, door: null };
-    const rowB = grid[nz];
-    const roomB = rowB ? rowB[nx] : null;
-    const door = doorByKey.get(key) || null;
-    const walled = edgeWall.has(key);
-    return { passable: !!roomB && (!walled || !!door), door };
-  }
-
-  // Cells the Shadow can wander to when patrolling.
-  const monsterWaypoints = [];
-  for (let gz = 0; gz < ROWS; gz++) for (let gx = 0; gx < COLS; gx++) {
-    if (grid[gz][gx]) monsterWaypoints.push({ gx, gz });
+  function edgeInfo(x, z) {
+    // distance to the nearest wall edge (for hiding under bed etc.)
+    let best = 99;
+    for (const c of B.colliders) {
+      if (!c.active) continue;
+      const dx = Math.max(c.x1 - x, 0, x - c.x2);
+      const dz = Math.max(c.z1 - z, 0, z - c.z2);
+      best = Math.min(best, Math.hypot(dx, dz));
+    }
+    return best;
   }
   function cellCenter(cx, cz) { return { x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL }; }
 
@@ -222,7 +218,7 @@ export function buildWorldC(ctx) {
   const world = {
     scene, M, B, R, doors, doorByKey, pickups, hideSpots, animated, lights,
     grid, edgeWall, wallSegs, F, moon, hemi,
-    cellAt, inWall, collideCircle, losClear, edgeInfo, cellCenter, monsterWaypoints,
+    cellAt, inWall, collideCircle, losClear, edgeInfo, cellCenter,
     setFuse, get fuseInstalled() { return fuseInstalled; },
     update,
     spawn,
