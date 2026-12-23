@@ -43,10 +43,9 @@ function takePickup(p) {
 function wakeMonster() {
   if (monsterAwake) return;
   monsterAwake = true;
-  monster.awaken(1.6 * CELL, 6.5 * CELL); // far west end of the corridor
+  monster.awaken(1.6 * CELL, 6.5 * CELL);
   audio.stinger(0.85); audio.thunder();
   vibrate([60, 50, 120]);
-  // slam the corridor doors
   for (const d of world.doors) { if (d.id === 'bedroomDoor' || d.id === 'kitchenDoor') { d.target = 0; d.opened = false; } }
   audio.doorCreak(new THREE.Vector3(world.R.bedroom.z2w, 1.3, 18), false);
   flashEl.classList.add('red'); flashEl.style.opacity = 0.5;
@@ -90,9 +89,6 @@ function triggerApparition() {
   vibrate([40, 60, 90]);
 }
 
-// ---------------------------------------------------------------------------
-// Per-frame logic
-// ---------------------------------------------------------------------------
 function updateCameraPlaying(dt) {
   if (hiddenSpot) {
     hideBlend = Math.min(1, hideBlend + dt * 3.4);
@@ -122,7 +118,6 @@ function stepGame(dt) {
   updateLightning(dt);
   if (!hiddenSpot) player.update(dt, world); else { player.hidden = true; player.update(dt, world); }
   updateCameraPlaying(dt);
-  // room tracking
   const cell = world.cellAt(player.x, player.z);
   const room = cell && cell.room;
   if (room && room !== currentRoom) {
@@ -130,26 +125,32 @@ function stepGame(dt) {
     if (!seenRooms.has(room)) { seenRooms.add(room); showMsg(world.R[room].label, '', 2400); }
     if (room === 'corridor' && !apparitionDone && !monsterAwake) triggerApparition();
   }
-  // secrets
   for (const s of SECRETS) {
     if (s.found || s.chapter !== levelData().chapter) continue;
     if (Math.hypot(player.x - s.x, player.z - s.z) < 1.35) {
       s.found = true;
       if (!progress.collectibles.includes(s.id)) progress.collectibles.push(s.id);
       saveProgress();
-      player.battery = Math.min(100, player.battery + 25); player.lowWarned = false;
-      showMsg('راز پیدا شد! پاداش: باتری اضافی', 'good', 4200);
+      if (s.reward === 'battery') {
+        player.battery = Math.min(100, player.battery + 45); player.lowWarned = false;
+        showMsg('راز پیدا شد! پاداش: باتری اضافی', 'good', 4200);
+      } else if (s.reward === 'key') {
+        inv.add(s.rewardKey);
+        showMsg('راز پیدا شد! پاداش: ' + (KEY_NAMES[s.rewardKey] || s.rewardKey), 'good', 4200);
+      } else if (s.reward === 'shortcut') {
+        const d = world.doors.find((q) => q.id === s.rewardDoor);
+        if (d) { d.locked = false; d.target = 1; d.amount = 1; d.opened = true; d.collider.active = false; }
+        showMsg('راز پیدا شد! پاداش: میانبر باز شد', 'good', 4200);
+      }
       vibrate(25);
     }
   }
-  // interactions
   currentInteract = findInteraction();
   const promptVisible = !!currentInteract && !hiddenSpot;
   el.prompt.classList.toggle('hidden', !promptVisible);
   el.crosshair.classList.toggle('active', !!currentInteract);
   if (promptVisible) { el.promptKey.textContent = currentInteract.key; el.promptText.textContent = currentInteract.label; }
   el.hiddenOverlay.classList.toggle('hidden', !hiddenSpot);
-  // hold-to-open the front door
   if (holdTarget && interactHeld && state === 'playing') {
     holdT = (performance.now() - holdStart) / 1000;
     el.holdFill.style.width = clamp(holdT / 2.0, 0, 1) * 100 + '%';
@@ -162,7 +163,6 @@ function stepGame(dt) {
       return;
     }
   } else if (!holdTarget) { el.hold.classList.add('hidden'); }
-  // beam check (flashlight pointed at the monster)
   let beamOn = false;
   if (monsterAwake && player.lightOn && player.battery > 0 && !player.hidden) {
     const dx = monster.x - player.x, dz = monster.z - player.z, d = Math.hypot(dx, dz);
@@ -173,12 +173,11 @@ function stepGame(dt) {
     }
   }
   player.beamOn = beamOn;
-  // monster
   if (monsterAwake) {
     monster.update(dt, { x: player.x, z: player.z }, {
       camYaw: player.yaw, eyeY: player.eyeY, hidden: player.hidden, crouch: player.crouch, beamOn, lightOn: player.lightOn, difficulty: settings.difficulty,
     });
-    if (state !== 'playing') return; // attack started
+    if (state !== 'playing') return;
     if (hiddenSpot && hideKnown && monster.dist < 1.9) {
       monster.state = 'attack'; monster.attackT = 0; monster.mouth.visible = true;
       audio.scream(); onMonsterAttack();
@@ -190,14 +189,12 @@ function stepGame(dt) {
     if (monster.state !== 'stun') wasStunned = false;
     }
 
-  // apparition
   if (monster.ghost && monster.ghost.visible) {
     monster.ghostT -= dt;
     monster.ghost.position.y = 1.55 + Math.sin(gameTime * 2.2) * 0.06;
     if (monster.ghostT <= 0) monster.ghost.visible = false;
   }
 
-  // fear: drives heartbeat, vignette pulse and red edges
   let targetFear = 0;
   if (monsterAwake) {
     const d = monster.dist;
@@ -210,7 +207,6 @@ function stepGame(dt) {
   fear += (targetFear - fear) * Math.min(1, dt * 2.2);
   fearEl.style.opacity = (fear * 0.55).toFixed(3);
 
-  // torch flicker when the monster is near
   const near = monsterAwake && monster.dist < 9 ? (1 - monster.dist / 9) : 0;
   const flick = 1 - near * 0.3 * (0.5 + 0.5 * Math.sin(gameTime * 43 + Math.sin(gameTime * 7) * 3));
   updateTorchFx(player.torchLevel * flick);
