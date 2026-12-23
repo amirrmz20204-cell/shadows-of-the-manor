@@ -33,7 +33,6 @@ function win() {
   el.endingStats.innerHTML = `زمان فرار: <b>${fa(Math.floor(gameTime / 60))}:${fa(String(Math.floor(gameTime % 60)).padStart(2, '0'))}</b><br>بار پنهان شدی: <b>${fa(runStats.hides)}</b> &nbsp;•&nbsp; باتری‌های برداشته‌شده: <b>${fa(runStats.batteries)}</b>`;
   showScreen('screen-ending');
   flashEl.style.opacity = 0;
-  // save progress / unlock next level
   if (!progress.unlocked.includes(currentLevel + 1) && currentLevel + 1 < LEVELS.length) progress.unlocked.push(currentLevel + 1);
   progress.best[currentLevel] = Math.min(progress.best[currentLevel] || Infinity, gameTime);
   progress.items = runStats ? (progress.items || []) : progress.items;
@@ -55,8 +54,9 @@ function renderLevels() {
       const card = document.createElement('div');
       card.className = 'level-card' + (unlocked ? '' : ' locked');
       const best = progress.best[lv.id] ? `بهترین: ${fa(Math.floor(progress.best[lv.id] / 60))}:${fa(String(Math.floor(progress.best[lv.id] % 60)).padStart(2, '0'))}` : 'بدون رکورد';
+      const done = !!progress.best[lv.id];
       card.innerHTML = unlocked
-        ? `<div class="lc-title">${lv.title}</div><div class="lc-type">${lv.type}</div><div class="lc-best">${best}</div><button class="btn small" data-i="${lv.id}">بازی</button>`
+        ? `<div class="lc-title">${done ? '✓ ' : ''}${lv.title}</div><div class="lc-type">${lv.type}</div><div class="lc-best">${best}</div><button class="btn small" data-i="${lv.id}">بازی</button>`
         : `<div class="lc-title">${lv.title}</div><div class="lc-lock">🔒</div>`;
       grid.appendChild(card);
       const btn = card.querySelector('button');
@@ -65,9 +65,6 @@ function renderLevels() {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Interaction
-// ---------------------------------------------------------------------------
 function hasKey(id) { return inv.has(id); }
 function emitNoise(x, z, radius) { if (monsterAwake) monster.hear(x, z, radius); }
 
@@ -82,7 +79,6 @@ function findInteraction() {
   const px = player.x, pz = player.z;
   let best = null;
   const consider = (o, dist) => { if (!best || dist < best.dist) best = { ...o, dist }; };
-  // pickups
   for (const p of world.pickups) {
     if (p.taken) continue;
     const dx = p.pos.x - px, dz = p.pos.z - pz, d = Math.hypot(dx, dz);
@@ -90,7 +86,6 @@ function findInteraction() {
       consider({ type: 'pickup', obj: p, label: (p.kind === 'note' ? 'خواندن ' : 'برداشتن ') + p.name, key: 'تعامل' }, d + 0.2);
     }
   }
-  // doors
   for (const d of world.doors) {
     if (d.amount > 0.5) continue;
     const dx = d.wx - px, dz = d.wz - pz, dist = Math.hypot(dx, dz);
@@ -104,20 +99,17 @@ function findInteraction() {
       consider({ type: 'door', obj: d, label: 'باز کردن درِ ' + d.label, key: 'تعامل' }, dist);
     }
   }
-  // fuse box
   {
     const f = world.fuseBox, dx = f.pos.x - px, dz = f.pos.z - pz, dist = Math.hypot(dx, dz);
     if (dist < f.radius && facing(dx, dz, dist) && !world.fuseInstalled && (objIndex <= 1 || hasKey('fuse'))) {
       consider({ type: 'fusebox', label: hasKey('fuse') ? 'نصب فیوز در جعبهٔ برق' : 'جعبهٔ برق — فیوز لازم است', key: hasKey('fuse') ? 'تعامل' : 'قفل' }, dist + 0.1);
     }
   }
-  // candles
   for (const c of candles) {
     if (c.lit) continue;
     const dx = c.x - px, dz = c.z - pz, dist = Math.hypot(dx, dz);
     if (dist < c.r && facing(dx, dz, dist)) consider({ type: 'candle', obj: c, label: 'روشن کردن شمع', key: 'تعامل' }, dist + 0.2);
   }
-  // hiding spots
   for (const h of world.hideSpots) {
     const dx = h.pos.x - px, dz = h.pos.z - pz, dist = Math.hypot(dx, dz);
     if (dist < h.radius && facing(dx, dz, dist)) consider({ type: 'hide', obj: h, label: 'پنهان شدن (' + h.label + ')', key: 'تعامل' }, dist + 0.8);
