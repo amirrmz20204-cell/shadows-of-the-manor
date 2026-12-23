@@ -265,8 +265,13 @@ export class Player {
       const dx = (fx * fwd + rx * strafe) * this.speed * dt;
       const dz = (fz * fwd + rz * strafe) * this.speed * dt;
       const R = 0.3;
-      const nx = world.collideCircle(this.x + dx, this.z, R); this.x = nx.x;
-      const nz = world.collideCircle(this.x, this.z + dz, R); this.z = nz.z;
+      // sub-step movement so the player can never tunnel through a thin wall/door
+      const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.08));
+      const sx = dx / steps, sz = dz / steps;
+      for (let i = 0; i < steps; i++) {
+        const nx = world.collideCircle(this.x + sx, this.z, R); this.x = nx.x;
+        const nz = world.collideCircle(this.x, this.z + sz, R); this.z = nz.z;
+      }
     }
     this.moving = this.speed > 0.4;
     // footsteps
