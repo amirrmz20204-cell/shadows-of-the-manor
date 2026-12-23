@@ -382,7 +382,7 @@ export function buildWorld(scene, quality = 'high') {
   for (const r of Object.values(R)) {
     const fm = r.floor === 'carpet' ? M.carpet : r.floor === 'tiles' ? M.tilesFloor : r.floor === 'parquet' ? M.parquet : M.woodfloor;
     B.box(r.w + 0.2, 0.1, r.d + 0.2, fm, r.cx, -0.05, r.cz, 0, 3);
-    const ceilY = (r.id === 'foyer') ? WALL_H + 2.2 : WALL_H + 0.05;
+    const ceilY = WALL_H + 0.05;
     B.box(r.w + 0.2, 0.1, r.d + 0.2, M.ceil, r.cx, ceilY, r.cz, 0, 4);
   }
   // ceiling beams in the foyer and dining room
@@ -428,18 +428,26 @@ export function buildWorld(scene, quality = 'high') {
   // =========================== FOYER (سرسرا) ===========================
   {
     const r = R.foyer;
-    // grand staircase along the west wall, rising toward +z
+    // grand staircase along the west wall, rising toward -z (away from the front door)
     for (let i = 0; i < 10; i++) {
-      B.box(2.2, 0.2 + i * 0.19, 0.85, i % 2 ? M.wood : M.carpet, r.x1w + 1.35, (0.2 + i * 0.19) / 2, r.z1w + 1.0 + i * 0.8, 0, 1.5);
+      B.box(2.2, 0.2 + i * 0.19, 0.85, i % 2 ? M.wood : M.carpet, r.x1w + 1.35, (0.2 + i * 0.19) / 2, r.z2w - 1.0 - i * 0.8, 0, 1.5);
     }
-    B.box(2.2, 2.0, 1.6, M.woodDark, r.x1w + 1.35, 1.0, r.z1w + 9.3, 0, 2); // landing block
-    B.box(2.3, 0.14, 0.16, M.woodDark, r.x1w + 1.35, 2.05, r.z1w + 8.45);
-    for (let i = 0; i < 4; i++) B.box(0.1, 1.0, 0.1, M.woodDark, r.x1w + 2.45, 0.5 + i * 0.42, r.z1w + 1.2 + i * 1.9);
+    B.box(2.2, 2.0, 1.6, M.woodDark, r.x1w + 1.35, 1.0, r.z2w - 9.3, 0, 2); // landing block (upper floor)
+    B.box(2.3, 0.14, 0.16, M.woodDark, r.x1w + 1.35, 2.05, r.z2w - 8.45);
+    for (let i = 0; i < 4; i++) B.box(0.1, 1.0, 0.1, M.woodDark, r.x1w + 2.45, 0.5 + i * 0.42, r.z2w - 1.2 - i * 1.9);
+    // upper floor: floor, walls, ceiling, and a door of its own
+    B.box(4.0, 0.12, 3.6, M.woodDark, r.x1w + 1.35, 2.0, r.z2w - 2.6);
+    B.box(4.0, 3.0, 0.12, M.wallpaper, r.x1w + 1.35, 3.5, r.z2w - 0.8);
+    B.box(4.0, 3.0, 0.12, M.wallpaper, r.x1w + 1.35, 3.5, r.z2w - 4.4);
+    B.box(0.12, 3.0, 3.6, M.wallpaper, r.x1w - 0.65, 3.5, r.z2w - 2.6);
+    B.box(0.12, 3.0, 3.6, M.wallpaper, r.x1w + 3.35, 3.5, r.z2w - 2.6);
+    B.box(4.0, 0.1, 3.6, M.ceil, r.x1w + 1.35, 5.0, r.z2w - 2.6);
+    B.box(1.0, 2.35, 0.26, M.door, r.x1w + 1.35, 3.175, r.z2w - 4.4);
     // no blocking collider on the stairs; only side rails
     // velvet rope at the foot of the stairs
-    B.cyl(0.05, 0.07, 0.95, M.gold, r.x1w + 2.75, 0.48, r.z1w + 0.7, 8);
-    B.cyl(0.05, 0.07, 0.95, M.gold, r.x1w + 1.35, 0.48, r.z1w + 0.65, 8);
-    B.cyl(0.025, 0.025, 1.45, M.fabric, r.x1w + 2.05, 0.85, r.z1w + 0.66, 8, 0, 0, PI / 2);
+    B.cyl(0.05, 0.07, 0.95, M.gold, r.x1w + 2.75, 0.48, r.z2w - 0.7, 8);
+    B.cyl(0.05, 0.07, 0.95, M.gold, r.x1w + 1.35, 0.48, r.z2w - 0.65, 8);
+    B.cyl(0.025, 0.025, 1.45, M.fabric, r.x1w + 2.05, 0.85, r.z2w - 0.66, 8, 0, 0, PI / 2);
     // chandelier
     const cx = r.cx, cz = r.cz;
     B.cyl(0.03, 0.03, 0.55, M.metal, cx, WALL_H - 0.28, cz - 0.5, 8);
