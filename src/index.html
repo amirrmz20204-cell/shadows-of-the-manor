@@ -34,7 +34,7 @@
   <!-- ===================== HUD ===================== -->
   <div id="hud" class="hidden">
     <button id="btn-pause" class="ico-btn" aria-label="توقف">&#10074;&#10074;</button>
-    <button id="btn-portrait-hud" aria-label="عمودی">عمودی</button>
+    <button id="btn-portrait-game" class="ico-btn portrait-game-btn" aria-label="عمودی">عمودی</button>
 
     <div id="status">
       <div class="bar-row"><span class="bar-lbl">باتری</span><div class="bar"><i id="battery-fill"></i></div></div>
@@ -245,36 +245,6 @@
   }, true);
   window.addEventListener('unhandledrejection', function () { if (!window.__SOM) show('خطا در اجرای بازی. دوباره تلاش کن.'); });
   setTimeout(function () { if (!window.__SOM) show('بارگذاری طول کشید. اگر اینترنت کند است کمی صبر کن و دوباره تلاش کن.'); }, 30000);
-})();
-</script>
-<script>
-(function () {
-  var body = document.body;
-  function isLandscape() { return window.innerWidth > window.innerHeight; }
-  function syncRot() { if (body.classList.contains('rot90') && !isLandscape()) body.classList.remove('rot90'); }
-  function rotFallback() { if (isLandscape()) body.classList.add('rot90'); else body.classList.remove('rot90'); }
-  function goPortrait() {
-    var de = document.documentElement, req = null;
-    try { req = de.requestFullscreen ? de.requestFullscreen({ navigationUI: 'hide' }) : null; } catch (e) { req = null; }
-    function lock() {
-      var p = null;
-      try { if (screen.orientation && screen.orientation.lock) p = screen.orientation.lock('portrait'); } catch (e) { p = null; }
-      if (p && p.then) { p.then(function () { body.classList.remove('rot90'); }, rotFallback); }
-      else rotFallback();
-    }
-    if (req && req.then) { req.then(lock, lock); } else lock();
-  }
-  function leave() {
-    body.classList.remove('rot90');
-    try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
-    try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); } catch (e) {}
-  }
-  function onTap() { if (body.classList.contains('rot90') || document.fullscreenElement) leave(); else goPortrait(); }
-  var b1 = document.getElementById('btn-portrait'), b2 = document.getElementById('btn-portrait-hud');
-  if (b1) b1.addEventListener('click', function (e) { onTap(); });
-  if (b2) b2.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); onTap(); });
-  window.addEventListener('resize', syncRot);
-  window.addEventListener('orientationchange', function () { setTimeout(syncRot, 300); });
 })();
 </script>
 <script src="js/game.js"></script>
