@@ -47,15 +47,11 @@ export class Player {
     this.pitch = clamp(this.pitch, -1.25, 1.25);
   }
 
-  // -------------------------------------------------------------------------
-  // Input binding
-  // -------------------------------------------------------------------------
   bind(app, touchEl, btns, isPlayable) {
     this._dom = { app, touchEl, btns, isPlayable };
     const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 
     if (isTouchDevice) {
-      // ===================== TOUCH EVENT PATH (mobile) =====================
       let stickId = null, lookId = null;
       let stickOrigin = { x: 0, y: 0 };
       let lookOrigin = { x: 0, y: 0 };
@@ -65,7 +61,6 @@ export class Player {
         return !!(el && el.closest && el.closest('button, input, .screen, .panel, a'));
       };
 
-      // Safety: release all touches if window loses focus
       const releaseAll = () => {
         if (stickId !== null) { stickId = null; this.stickX = 0; this.stickY = 0; btns.stickBase.classList.add('hidden'); }
         lookId = null;
@@ -127,10 +122,6 @@ export class Player {
       window.addEventListener('touchend', releaseTouch);
       window.addEventListener('touchcancel', releaseTouch);
 
-      // Safety net: if a touch gets stuck, release after 3s of no movement
-      // (handled by blur/visibilitychange below)
-
-      // Buttons via touch
       const press = (el, fn) => {
         el.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); if (isPlayable()) fn(); }, { passive: false });
       };
@@ -144,7 +135,6 @@ export class Player {
       app.addEventListener('contextmenu', (e) => e.preventDefault());
 
     } else {
-      // ===================== POINTER EVENT PATH (desktop) =====================
       const onDown = (e) => {
         if (!isPlayable()) return;
         if (e.target && e.target.closest && e.target.closest('button, input, .screen')) return;
@@ -215,7 +205,6 @@ export class Player {
       press(btns.crouch, () => isPlayable() && this.toggleCrouch());
     }
 
-    // keyboard (always)
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape' || e.code === 'KeyP') { this.cb.onPause && this.cb.onPause(); return; }
       if (!isPlayable()) return;
@@ -238,12 +227,8 @@ export class Player {
   }
   unlockPointer() { if (document.pointerLockElement) { try { document.exitPointerLock(); } catch (e) { /* ignore */ } } }
 
-  // -------------------------------------------------------------------------
-  // Simulation
-  // -------------------------------------------------------------------------
   update(dt, world) {
     const k = this.keys;
-    // ----- movement input -----
     let fwd = -(this.stickY || 0) + ((k.KeyW || k.ArrowUp) ? 1 : 0) - ((k.KeyS || k.KeyDown) ? 1 : 0);
     let strafe = (this.stickX || 0) + ((k.KeyD || k.ArrowRight) ? 1 : 0) - ((k.KeyA || k.ArrowLeft) ? 1 : 0);
     const mag = Math.hypot(fwd, strafe);
@@ -253,10 +238,8 @@ export class Player {
     const canRun = wantsRun && this.stamina > 1;
     this.running = canRun && (Math.abs(fwd) + Math.abs(strafe) > 0.1);
     const targetSpeed = this.crouch ? 1.55 : canRun ? 5.15 : 3.25;
-    // stamina
     if (this.running) { this.stamina = Math.max(0, this.stamina - 17 * dt); this.regenDelay = 0.9; }
-    else { this.regenDelay -= dt; if (this.regenDelay <= 0) this.stamina = Math.min(100, this.stamina + 15 * dt); }
-    // velocity with a little smoothing
+    else { this.regenDelay -= dt; if (this.regenDelay <= 0) { const rMult = this.difficulty === 'easy' ? 1.4 : this.difficulty === 'hard' ? 0.7 : 1.0; this.stamina = Math.min(100, this.stamina + 15 * rMult * dt); } }
     const moving = Math.abs(fwd) + Math.abs(strafe) > 0.08;
     this.speed += ((moving ? targetSpeed : 0) - this.speed) * Math.min(1, dt * 12);
     if (this.speed > 0.05 && moving) {
@@ -265,7 +248,6 @@ export class Player {
       const dx = (fx * fwd + rx * strafe) * this.speed * dt;
       const dz = (fz * fwd + rz * strafe) * this.speed * dt;
       const R = 0.3;
-      // sub-step movement so the player can never tunnel through a thin wall/door
       const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.08));
       const sx = dx / steps, sz = dz / steps;
       for (let i = 0; i < steps; i++) {
@@ -274,7 +256,6 @@ export class Player {
       }
     }
     this.moving = this.speed > 0.4;
-    // footsteps
     if (this.moving && !this.hidden) {
       this.stepT += this.speed * dt;
       const stride = this.running ? 2.5 : this.crouch ? 1.5 : 1.95;
@@ -282,10 +263,8 @@ export class Player {
       this.bobT += dt * (this.running ? 12.5 : this.crouch ? 6 : 8.5);
     }
     this.bobAmp += ((this.moving ? 1 : 0) - this.bobAmp) * Math.min(1, dt * 8);
-    // crouch eye height
     this.crouchAmt += ((this.crouch ? 1 : 0) - this.crouchAmt) * Math.min(1, dt * 10);
     this.eyeY = 1.68 - this.crouchAmt * 0.68 + Math.sin(this.bobT) * 0.022 * this.bobAmp * (this.running ? 1.6 : 1);
-    // ----- flashlight battery -----
     if (this.lightOn) {
       const dMult = this.difficulty === 'easy' ? 0.7 : this.difficulty === 'hard' ? 1.4 : 1;
       const drain = (1.35 + (this.beamOn ? 8.5 : 0)) * dMult;
@@ -298,7 +277,6 @@ export class Player {
       }
     }
     if (this.battery > 20) this.lowWarned = false;
-    // torch level with low-battery flicker
     let level = this.lightOn ? 1 : 0;
     if (level > 0) {
       if (this.battery < 15) {
