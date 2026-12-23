@@ -5,7 +5,7 @@ Built with **Three.js 0.170** (WebGL2, real-time shadow maps, a night environmen
 Everything is bundled locally, so the game runs offline and inside the Android WebView.
 
 - **Play in the browser:** https://amirrmz20204-cell.github.io/shadows-of-the-manor/
-- **Android APK:** see the [Releases page](https://github.com/amirrmz20204-cell/shadows-of-the-manor/releases/latest) (`shadows-of-the-manor.apk`)
+- **Android APK (arm64-v8a):** https://github.com/amirrmz20204-cell/shadows-of-the-manor/releases/download/v1.3.0/shadows-of-the-manor-v1.3.0-arm64.apk
 
 ## The game
 
@@ -86,7 +86,7 @@ The workflow `.github/workflows/android.yml` runs on every push to `main`:
 
 1. `web` builds `dist/` (with the bundled original artwork textures) and publishes the GitHub Pages artifact.
 2. `deploy` publishes it to GitHub Pages.
-3. `apk` copies `dist/` into `android/app/src/main/assets/www`, builds `assembleRelease` with a throwaway keystore generated in the runner, builds the signed APK and publishes the Release.
+3. `apk` copies `dist/` into `android/app/src/main/assets/www`, builds `assembleRelease` with a throwaway keystore generated in the runner, uploads the APK as an artifact and attaches `shadows-of-the-manor-v1.3.0-arm64.apk` to the `v1.3.0` GitHub Release (https://github.com/amirrmz20204-cell/shadows-of-the-manor/releases/download/v1.3.0/shadows-of-the-manor-v1.3.0-arm64.apk).
 
 The APK is signed with a throwaway key (not a store key), so it is fine for direct installation and testing.
 

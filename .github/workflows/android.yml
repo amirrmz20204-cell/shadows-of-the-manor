@@ -33,7 +33,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Build site (fetches CC0 textures from Poly Haven with curl)
+      - name: Build site (bundles original artwork textures)
         run: npm run build
 
       - name: Restore src/js/main.js from chunks
@@ -126,35 +126,52 @@ jobs:
         working-directory: android
         run: gradle --no-daemon --stacktrace assembleRelease
 
+      - name: Verify APK (arm64-v8a only + signature)
+        working-directory: android
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          echo "=== lib entries in APK ==="
+          unzip -l "$APK" | grep -E "lib/" || echo "(no native libs)"
+          BAD=$(unzip -l "$APK" | grep -E "lib/" | grep -v "lib/arm64-v8a/" || true)
+          if [ -n "$BAD" ]; then
+            echo "ERROR: non-arm64-v8a native lib found:"
+            echo "$BAD"
+            exit 1
+          fi
+          echo "=== apksigner verify ==="
+          BUILD_TOOLS=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$BUILD_TOOLS" ]; then BUILD_TOOLS=$(ls -d /usr/local/lib/android/sdk/build-tools/* 2>/dev/null | sort -V | tail -1); fi
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK"
+
       - name: Collect APK
         run: |
           mkdir -p out
           ls -la android/app/build/outputs/apk/release/
-          cp android/app/build/outputs/apk/release/app-release.apk out/shadows-of-the-manor.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out/shadows-of-the-manor-v1.3.0-arm64.apk
           ls -la out
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: shadows-of-the-manor-apk
-          path: out/shadows-of-the-manor.apk
+          path: out/shadows-of-the-manor-v1.3.0-arm64.apk
           retention-days: 90
 
       - name: Publish GitHub Release (APK download)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: "سایه‌های سرا — Shadows of the Manor 1.2.0"
+          tag_name: v1.3.0
+          name: "سایه‌های سرا — Shadows of the Manor 1.3.0"
           body: |
-            ## سایه‌های سرا — Shadows of the Manor 1.0.0
+            ## سایه‌های سرا — Shadows of the Manor 1.3.0
 
             بازی ترسناک اول‌شخص سه‌بعدی برای مرورگر گوشی و رایانه.
 
-            **نصب روی اندروید:** فایل `shadows-of-the-manor.apk` را دانلود کن. اگر اندروید هشدار «نصب از منبع ناشناس» داد، اجازه بده و نصب کن.
+            **نصب روی اندروید:** فایل `shadows-of-the-manor-v1.3.0-arm64.apk` را دانلود کن. اگر اندروید هشدار «نصب از منبع ناشناس» داد، اجازه بده و نصب کن.
             **نسخهٔ مرورگری:** https://amirrmz20204-cell.github.io/shadows-of-the-manor/
 
             **کنترل‌ها:** نیمهٔ چپ صفحه جوی‌استیک حرکت، کشیدن انگشت روی صفحه چرخش نگاه، دکمهٔ «تعامل» برای برداشتن کلید و باز کردن درها و پنهان شدن. در رایانه: WASD، ماوس، E، F، Shift، C.
 
             این APK با یک کلید امضای موقت در GitHub Actions امضا شده است.
-          files: out/shadows-of-the-manor.apk
+          files: out/shadows-of-the-manor-v1.3.0-arm64.apk
           fail_on_unmatched_files: true
